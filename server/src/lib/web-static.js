@@ -242,6 +242,37 @@ export function mountWeb(app) {
   app.get('/web/', indexHandler);
   app.get('/web/index.html', indexHandler);
 
+  // ---- 3D 场景页（D79）----
+  //
+  // `/web/3d/index.html` 走下面的 express.static 就能拿到文件，但
+  // express.static 的 `index: false` 表示**目录不出索引** → `/web/3d/` 会 404。
+  // 这里显式挂一条路由：页面自己也要能被评委直接点开（正式域名上要能演示立镜）。
+  //
+  // ⚠️ 不走 indexHandler：那套是给工作台首屏做的（CSS 内联 + 守护脚本注入），
+  //    3D 页的样式本来就全在页面里，注入反而多余。
+  const scene3dHandler = (req, res) => {
+    try {
+      const raw = readFileSync(join(webDir, '3d', 'index.html'), 'utf8');
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.send(raw);
+    } catch (err) {
+      res.status(500).json({
+        error: {
+          code: 'SCENE_HTML_FAILED',
+          message: '3D 场景页没能读出来',
+          user_hint: '刷新一下试试',
+          retryable: true,
+          retry_after_ms: null,
+          upstream: null,
+          detail: String(err && err.message),
+        },
+      });
+    }
+  };
+  app.get('/web/3d', (req, res) => res.redirect(302, '/web/3d/'));
+  app.get('/web/3d/', scene3dHandler);
+
   // ---- 首屏 module 依赖图（D74）----
   //
   // 静态 import 改写成「可重试的动态 import」：某个模块被平台 429 打掉时，

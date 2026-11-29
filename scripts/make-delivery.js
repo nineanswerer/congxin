@@ -101,6 +101,12 @@ const DIRS = [
   // 按**整目录**进包：队友再往这两个目录里加运行期文件也自动跟上。
   'web/vendor/remixicon',
   'web/assets/companion',
+  // 3D 场景页（D78/D79）：队友的 apartment.html 副本 + 我们的对接层接线。
+  //   页面本体在 web/3d/，three@0.160.0 **本地化**在 web/vendor/three/
+  //   （原本走 unpkg CDN → 正式域名在腾讯云出口、CDN 不稳 → 改成随包自带）。
+  // ⚠️ 漏掉 web/vendor/three = 3D 页 importmap 解析不到 three = 整屏「没能加载」。
+  'web/3d',
+  'web/vendor/three',
 ];
 
 /** `web/` 下单独挑的文件（`web/serve.js` 是开发服务器、`docs-shot-*.png` 是截图，都不进包）。 */
@@ -713,17 +719,22 @@ function checkRuntimeRefs() {
  * 官方要求：后端如果会把 HTML 发给浏览器，必须逐个页面记录
  * 「项目根相对路径 + 源码证据」，传给 `--backend-html-pages`。
  *
- * 我们的页面只有 `web/index.html` 一个。
+ * 我们有两个页面：`web/index.html`（工作台）和 `web/3d/index.html`（3D 场景页，D79）。
  *
  * ⚠️ 2026-11-24（D71）证据行跟着代码一起改过：原先 index.html 是直接交给
  * `express.static` 的，证据行是那一句挂载；现在 index.html 走**自定义 handler**
  * （CSS 内联 + 资源守护脚本注入），所以证据行换成 handler 的挂载与根路径重定向。
  * **证据行必须与当前源码逐字一致** —— 找不到就会在这里直接报错（不静默产出坏包）。
+ *
+ * ⚠️ 2026-11-29（D79）新增 3D 场景页：它也由后端直接下发 HTML，必须一起登记。
+ * 漏登记的话官方 event-tracking bridge 的 TargetFiles 与 pages 对不上会直接报错。
  */
 function writeHtmlPages() {
   const indexHandlerLine = "app.get('/web/', indexHandler);";
   const redirectLine = "app.get('/', (req, res) => res.redirect(302, '/web/'));";
   const mountLine = 'const web = mountWeb(app);';
+  const scene3dRouteLine = "app.get('/web/3d/', scene3dHandler);";
+  const scene3dReadLine = "const raw = readFileSync(join(webDir, '3d', 'index.html'), 'utf8');";
 
   const pages = [
     {
@@ -747,6 +758,25 @@ function writeHtmlPages() {
           File: 'server/src/index.js',
           Line: findLine('server/src/index.js', mountLine),
           Text: mountLine,
+        },
+      ],
+    },
+    {
+      Path: 'web/3d/index.html',
+      Reason:
+        '同一套 mountWeb 里显式挂了 /web/3d/ 路由：scene3dHandler 读出 web/3d/index.html 的内容，' +
+        '以 text/html 下发；页面里的 three.js 由 importmap 指向同包的 /web/vendor/three/，' +
+        '其余 3D 静态资源同样由 express.static 提供；所以浏览器能拿到这个 HTML 页面。',
+      Evidence: [
+        {
+          File: 'server/src/lib/web-static.js',
+          Line: findLine('server/src/lib/web-static.js', scene3dRouteLine),
+          Text: scene3dRouteLine,
+        },
+        {
+          File: 'server/src/lib/web-static.js',
+          Line: findLine('server/src/lib/web-static.js', scene3dReadLine),
+          Text: scene3dReadLine,
         },
       ],
     },

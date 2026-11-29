@@ -3186,3 +3186,26 @@ SHA-256 `d3141460c834c3c19c41e21ab1f5c4d7157160bc01bee33ef0ca4755f71793a7`；
 - **当前账号当天收藏是 0 条**（收藏都在 2025-12）→ 日报如实印「今天没有新增收藏」，**不拿旧条目冒充今天**。
 - 3D 页面整体仍是**队友作品**：我们只加了信箱实体、四处接线、一个回工作台的按钮；**他出新版本时这几处接线要重做**。
 
+## D79 · three.js 随包自带 + 3D 页由服务端显式路由（2026-11-29）
+
+**背景**：3D 页的 importmap 原先指 unpkg CDN。正式域名走腾讯云出口，CDN 不稳；离线/内网演示同样不可靠。
+
+**决定**：
+
+1. **three@0.160.0 本地化**：新增 `web/vendor/three/three.module.min.js`（670,681 字节）与 `web/vendor/three/addons/controls/OrbitControls.js`（29,868 字节），importmap 改成 `"three": "../vendor/three/three.module.min.js"`、`"three/addons/": "../vendor/three/addons/"`。致命错误提示文案同步改掉「需要联网 / unpkg.com」的说法。
+2. **交付包白名单加两行**：`web/3d` 与 `web/vendor/three`。漏掉 `web/vendor/three` = importmap 解析不到 three = 整屏「没能加载」。
+3. **`/web/3d/` 由服务端显式路由**：`express.static` 的 `index: false` 表示目录不出索引 → `/web/3d/` 本来会 404，所以新增 `scene3dHandler`（读 `web/3d/index.html`，以 `text/html; charset=utf-8` 下发，`Cache-Control: no-cache`），并挂 `app.get('/web/3d', … → 302 → '/web/3d/')`。**不走 indexHandler**：那套是给工作台首屏做的（CSS 内联 + 资源守护脚本注入），3D 页样式本来全在页面里。
+4. **3D 页也要登记进官方 HTML 证据**：`scripts/make-delivery.js` 的 `writeHtmlPages()` 原来只登记 `web/index.html`。官方 event-tracking bridge 的 `TargetFiles` 必须等于 pages 排序后的 Path 列表 —— 新增页不登记，官方校验直接报错。证据行取 `app.get('/web/3d/', scene3dHandler);` 与读文件那一句，必须与源码逐字一致（脚本找不到就报错，不静默产出坏包）。
+
+**实测**：
+
+- 交付包重出：**92 个条目**、3,460,633 字节、最终 SHA-256 `0f823300da572eb6bc86640b61997015491bb90c90aac8e9708563605ba3071a`（**补执行位之后**的值）。
+- 官方 helper 七步全绿：`inspect_node_project` exit 0 → `write_backend_runtime` → `write_deploy_descriptors` → **`validate_deploy_output`「deployment input validation passed」exit 0** → `settle_agent` → `create_project_archive`（92 条目）→ `fix-zip-exec-bit.py`（`scf_bootstrap` 0644 → 0755，逐项复检通过）。
+- `_tmp/backend-html-pages.json` 现在是 **2 个页面**（`web/index.html` + `web/3d/index.html`）。
+- 编码自检全过：`BOM=N / U+FFFD=0 / CRLF=0`（make-delivery.js、web-static.js、web/3d/index.html、两个 three 文件）。
+
+**风险（不藏）**：
+
+- **正式域名还没换到这个包**：AI Works 上传侧的 `POST https://media.zhihu.com/zos/api?action=ApplyUpload` 仍是 **401 signature verification failed**（11-29 17:0x 实测：`precheck` 200 → `zos/api` 401），与 11-22（D52）同一个平台侧故障，**不是我们的包的问题**。历史解法是用户在自己的 Chrome / Edge 手动传同一个 ZIP（D70 / D74 都是这么成功的）。
+- 在包传上去之前，线上仍是**旧包**：three 走 CDN、`/api/advice` 仍 433。3D 的镜子在正式域名上现在是坏的。
+

@@ -111,8 +111,8 @@
 <script type="importmap">
 {
   "imports": {
-    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    "three": "../vendor/three/three.module.min.js",
+    "three/addons/": "../vendor/three/addons/"
   }
 }
 </script>
@@ -165,9 +165,9 @@
 
 <div id="label"></div>
 <div id="hint">拖动转视角 · 双指/滚轮缩放 · 点物件或热点进入对应页面</div>
-<div id="fatal">Three.js 没能加载。<br>这个页面通过 CDN 引入 three@0.160.0，需要联网；<br>请确认网络可访问 unpkg.com 后刷新。</div>
+<div id="fatal">Three.js 没能加载。<br>这个页面从本站 <code>/web/vendor/three/</code> 引入 three@0.160.0；<br>请确认该目录已随源码包一起部署后刷新。</div>
 <script>
-  // CDN 或 WebGL 出问题时给个提示，而不是整屏空白
+  // three 加载失败或 WebGL 出问题时给个提示，而不是整屏空白
   setTimeout(() => { if (!window.__roomReady) document.getElementById('fatal').style.display = 'grid'; }, 12000);
   addEventListener('error', (e) => {
     if (!window.__roomReady) {
