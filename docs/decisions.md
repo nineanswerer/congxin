@@ -3265,3 +3265,117 @@ SHA-256 `d3141460c834c3c19c41e21ab1f5c4d7157160bc01bee33ef0ca4755f71793a7`；
 - **正式域名仍是旧包**：AI Works 上传侧 `ApplyUpload` 仍 401（平台侧 OSS 签名故障，非包的问题）→ 仍需**用户在自己 Chrome / Edge 手动传**。正式域名上 `three` 走 CDN、`/api/advice` 仍 433、3D 页无入口。
 - **演示视频与线上有差异**：镜 3 会拍到那两颗已删的哑按钮（用户拍板不重录，如实说明）。
 - **`panel-mirror` 这个 id 在源码里还带着「mirror」字样**：是用户拍板保留的宿主 id，**不是漏删**；`contracts/ui-contract.json` 已写明这一点。
+
+---
+
+## D81 · 正式域名复测抓到两个真 bug：上游「HTTP 200 + 错误体」被当成功结果透传 + 精简材料档从来没生效（2026-11-30）
+
+**背景**：用户 11-29 手动上传了新包（SHA `fa1028c1…`），11-30 上午在正式域名 `https://pekropd3uupx.aiworks.site` 复测。**3D 全部正常，但 `POST /api/advice` 仍然失败** —— 而且失败的表现非常怪。
+
+### 一、线上实测：3D 全部正常
+
+| 检查 | 结果 |
+| --- | --- |
+| `GET /web/` | 200 |
+| `GET /web/3d/` | **200**，364,288 字节 |
+| `GET /web/3d` | **302 → `/web/3d/`**（**无 302 自循环** → D80 的修复在线上生效） |
+| `GET /web/vendor/three/three.module.min.js` | 200，670,681 字节 |
+| `GET /web/vendor/three/addons/controls/OrbitControls.js` | 200，29,868 字节 |
+| `GET /web/js/3d-bridge.js` | 200，28,026 字节 |
+| `GET /api/tone` | 200，**12 句**，`mirror` / `fracture` 已删 |
+| `GET /api/health` | 200，`upstream_mode: access_secret` |
+| 工作台正文含「断层」/「认知版图」/ `btn-tension` / `btn-terrain` | 全部 **false** |
+| 3D 页含 `unpkg` / 含 `vendor/three` / 含死链 `cGo` | false / **true** / false |
+
+### 二、线上实测：`/api/advice` 失败，而且**失败方式暴露了一个真 bug**
+
+```
+POST /api/advice  →  HTTP 433
+{"ret_code":200401,"ret_msg":"SW52b2tpbmcgdGFzayB0aW1lZCBvdXQgYWZ0ZXIgMyBzZWNvbmRz","duration_in_ms":3000,"mem_usage_in_bytes":49102848}
+```
+
+**这个 body 有两个致命特征**：
+
+1. **`mem_usage_in_bytes` / `duration_in_ms` 是上游的内部字段** —— 我们的错误信封（`contracts/api.json` 规定的那套）**根本不会有这些字段**。
+2. **`ret_msg` 还是 base64 没解开**（解开是 `"Invoking task timed out after 3 seconds"`）—— 而 `client.js` 里的解码逻辑**只对 `!res.ok` 的响应生效**。
+
+→ 结论：**上游这次是用「HTTP 200 + 错误体」表示失败**，而我们的 `client.js` 在 `raw: true` 分支写的是：
+
+```js
+const payload = await res.json();
+if (raw) return payload;     // ← 错误体在这一行被当成成功结果原样透传
+```
+
+**`res.ok` 为 true → 走不到读 body 解 base64 的那段 → 错误体直接漏给前端。**
+（顺便说明：同一份包在**本地**跑是 200 成功 → 触发条件是**腾讯云出口链路慢**，把上游那个 3 秒等待窗口吃掉了。）
+
+### 三、Bug 1（真 bug，会让错误信息变成垃圾）：上游 200+错误体被当成功结果透传
+
+**修法**：`client.js` 新增 `detectUpstreamErrorBody(payload)`，在 `raw` 分支**返回之前**先认「这是不是上游错误体」：
+
+- 正常 OpenAI 兼容响应**有 `choices`** → 不是错误体 → 原样返回。
+- 上游错误体**没有 `choices`**，但有 `ret_code` / `ret_msg` → 认成错误 → 抛 `ApiError('ZHIHU_UPSTREAM_ERROR')`，**带上 `upstream.ret_code` / 解好 base64 的 `ret_msg`**。
+- 这样错误**冒泡到 `services/advice.js`** → 被 `isUpstreamTaskTimeout()` 认出来（它认 `ret_code === 200401` 和 `ret_msg` 里的 `timed out after` 两个特征）→ **三档降档终于能触发**。
+
+⚠️ **刻意不修「让 client 自己重试」**：client 层对这个错**只抛不重试**（`retryable: false` + `client.js:195` 直接 throw），
+「换模型 / 减材料」是 advice 层按档位做的决定，**每档只烧一次直答额度**（直答 100 次/天是全项目最紧的一组）。
+
+### 四、Bug 2（真 bug，精简档形同虚设）：第 3 档的「精简材料」从来没生效
+
+`services/advice.js` 里：
+
+```js
+const material = buildMaterial(candidates, tier);   // ← 把 tier 整个当 options 传
+```
+
+但 tier 的字段叫 **`excerpt`**，而 `buildMaterial()` 读的是 **`excerptLen`** → **永远拿默认值 700 字**。
+→ 第 3 档「fast + 精简材料（3 条 × 320 字）」**从上线到今天一次都没生效过**（实测三档 prompt 长度完全一样）。
+
+**修法**：显式映射字段名 —— `buildMaterial(candidates, { limit: tier.limit, excerptLen: tier.excerpt })`。
+
+### 五、实测（三条都验过，不是推断）
+
+**`.ctx/verify-200-error-body.mjs`**（用线上真实抓到的 body 复刻判定）：
+
+```
+✓ 上游 HTTP 200 错误体被认出： {"code":200,"ret_code":200401,"ret_msg":"Invoking task timed out after 3 seconds","duration_in_ms":3000}
+✓ 正常 OpenAI 兼容响应未被误判
+✓ 其他形状未被误判
+✓ advice 层能认出这个错误（会触发换模型 / 减材料降档）
+✓ 三档兜底齐备
+```
+
+**`.ctx/verify-degrade-tiers.mjs`**（伪造上游响应，不依赖网络波动）：
+
+```
+① 上游 200+错误体 → 认成错误： ZHIHU_UPSTREAM_ERROR "Invoking task timed out after 3 seconds"
+② 降档成功。直答调用序列：
+   第1次 model=zhida-thinking-1p5 prompt=4948字
+   第2次 model=zhida-fast-1p5 prompt=4948字
+   第3次 model=zhida-fast-1p5 prompt=1546字      ← 精简档真的生效了（砍到 1/3）
+   ✓ verdict=applicable  steps=2  sources=2
+③ 三档全失败 → 如实抛错： ZHIHU_UPSTREAM_ERROR / 知乎那边暂时不稳定，稍后重试
+```
+
+**各档真实耗时（本地直连上游实测）**：
+
+| 档位 | 模型 + 材料 | 耗时 |
+| --- | --- | --- |
+| ① | `zhida-thinking-1p5` + 6 条 × 700 字 | **6.9 秒** |
+| ② | `zhida-fast-1p5` + 6 条 × 700 字 | **4.2 秒** |
+| ③ | `zhida-fast-1p5` + 3 条 × 320 字 | **2.8 秒** |
+
+上游的等待窗口是 **3 秒** → 第 1、2 档在腾讯云出口上必然超时，**第 3 档（2.8 秒）有机会过**。
+→ **三档降档是有意义的，不是摆设**（前提是先修 Bug 1 让它能触发）。
+
+### 六、顺手清掉的一处旧口径
+
+`web/index.html` 有一行历史说明注释写着「功能都在『照镜子』面板里」→ 改成「现在统一在『问它』面板里」。
+（**队友文件**，但只改注释文字、不动结构，与 D80 已授权的清理范围一致。）
+
+### 七、风险（不藏）
+
+- **这个修复必须重新出包 + 重新上传才生效** —— 现在线上的正式域名跑的还是有 Bug 1 的版本，`/api/advice` 依旧是 433 + 垃圾 body。
+- **降档不是万能的**：三档全失败时仍然会失败（此时前端显示「知乎那边暂时不稳定，稍后重试」——**这是真话**）。
+- **三档全失败最多烧 3 次直答额度**（100 次/天那组）。演示时**同一个问题 5 分钟内重复问走缓存**，不烧额度。
+- `thinkingTimedOut` 是**进程级变量**：AI Works 多实例时该优化会失效（只是少一个优化，不致错）。

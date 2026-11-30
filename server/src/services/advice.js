@@ -550,7 +550,12 @@ export async function buildAdvice(req) {
     const tierList = thinkingTimedOut ? tiers.slice(1) : tiers;
 
     const buildUserText = (tier) => {
-      const material = buildMaterial(candidates, tier);
+      // ⚠️⚠️ **D81 修的真 bug**：原来这里写的是 `buildMaterial(candidates, tier)`，
+      //    把 tier 对象整个当 options 传 —— 但 tier 的字段叫 `excerpt`，
+      //    而 buildMaterial 读的是 `excerptLen` → **永远拿默认值 700 字**，
+      //    第 3 档「fast + 精简材料（3 条 × 320 字）」**从来没生效过**（实测 prompt 长度三档一样）。
+      //    → 现在显式映射字段名。
+      const material = buildMaterial(candidates, { limit: tier.limit, excerptLen: tier.excerpt });
       // ⚠️ **格式要求必须和材料放在同一条 user 消息里** —— 放 system 里模型会无视它。
       return `${FORMAT_INSTRUCTIONS}\n\n【朋友的问题】\n${question}\n\n【知乎上搜到的真实回答】\n${material}`;
     };

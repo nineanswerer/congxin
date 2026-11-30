@@ -48,6 +48,46 @@ function hasCredential() {
  * @param {string} path 以 / 开头的路径
  * @param {object} query
  */
+/**
+ * 把上游错误体里的 `ret_msg`（base64）解开成可读文本。
+ *
+ * ⚠️ 上游的 `ret_msg` 是 base64：解开是 "Waiting task timed out after 3 seconds"。
+ *    解不开就留原文（别把原文丢掉——那也是唯一的信息）。
+ */
+function decodeRetMsg(retMsg) {
+  const raw = String(retMsg);
+  try {
+    const decoded = Buffer.from(raw, 'base64').toString('utf8');
+    if (decoded && /^[\x20-\x7E\u4E00-\u9FA5\s]+$/.test(decoded)) return decoded;
+  } catch { /* 解不开就留原文 */ }
+  return raw;
+}
+
+/**
+ * 认出「上游用 HTTP 200 回了错误体」的情况（2026-11-30 正式域名实测）。
+ *
+ * ⚠️ 直答上游有两种失败表示：
+ *   ① HTTP 433 + 错误体  —— 老的一种（`!res.ok` 分支处理）
+ *   ② **HTTP 200 + 错误体** —— 出口慢时最常见的一种，body 长这样：
+ *      `{"ret_code":200401,"ret_msg":"<base64>","duration_in_ms":3000,"mem_usage_in_bytes":…}`
+ *      它**没有 `choices` 字段**，不是 OpenAI 兼容响应 → 绝不能当成成功结果返回。
+ *
+ * @returns {object|null} 归一化后的 upstream 信息；不是错误体就返回 null
+ */
+function detectUpstreamErrorBody(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  // 正常的 OpenAI 兼容响应：必须有 choices
+  if (Array.isArray(payload.choices)) return null;
+  // 直答上游的错误体：ret_code / ret_msg
+  if (payload.ret_code == null && payload.ret_msg == null) return null;
+  return {
+    code: 200,
+    ret_code: payload.ret_code ?? null,
+    ret_msg: payload.ret_msg ? decodeRetMsg(payload.ret_msg) : '',
+    duration_in_ms: payload.duration_in_ms ?? null,
+  };
+}
+
 export async function callUpstream(path, query = {}) {
   return callUpstreamJson(path, { method: 'GET', query });
 }
@@ -124,11 +164,7 @@ async function callUpstreamJson(path, {
           const parsed = JSON.parse(await res.text());
           if (parsed?.ret_code != null) upstream.ret_code = parsed.ret_code;
           if (parsed?.ret_msg) {
-            upstream.ret_msg = String(parsed.ret_msg);
-            try {
-              const decoded = Buffer.from(String(parsed.ret_msg), 'base64').toString('utf8');
-              if (decoded && /^[\x20-\x7E\u4E00-\u9FA5\s]+$/.test(decoded)) upstream.ret_msg = decoded;
-            } catch { /* 解不开就留原文 */ }
+            upstream.ret_msg = decodeRetMsg(parsed.ret_msg);
           }
         } catch { /* 读不到 body 就算了，不影响错误信封 */ }
         throw new ApiError('ZHIHU_UPSTREAM_ERROR', `知乎接口返回 HTTP ${res.status}`, {
@@ -139,8 +175,27 @@ async function callUpstreamJson(path, {
 
       const payload = await res.json();
 
-      // 直答是 OpenAI 兼容响应，没有 {Code,Message,Data} 信封，原样返回
-      if (raw) return payload;
+      // ⚠️⚠️ **上游会用「HTTP 200 + 错误体」表示失败**（2026-11-30 正式域名实测）：
+      //    出口链路慢 → 上游「等待任务 3 秒」超时 → 它回的是 **HTTP 200**，
+      //    body 是 `{"ret_code":200401,"ret_msg":"<base64>","duration_in_ms":3000,"mem_usage_in_bytes":…}`。
+      //    ⚠️ **这个 body 不是 OpenAI 兼容响应**（没有 `choices`），只是一坨上游内部字段。
+      //    原来这里无脑 `if (raw) return payload` → **错误体被当成成功结果透传给前端**，
+      //    前端拿到的就是一堆看不懂的 `ret_code` / `mem_usage_in_bytes`（线上真实表现）。
+      //    → 这里必须先认出「上游错误体」，把它变成一个正常的 ApiError，
+      //      **冒泡到 services/advice.js**，由那里决定换模型 / 减材料重试。
+      if (raw) {
+        const upstreamErr = detectUpstreamErrorBody(payload);
+        if (upstreamErr) {
+          throw new ApiError('ZHIHU_UPSTREAM_ERROR', `知乎接口返回 HTTP ${res.status}（上游任务失败）`, {
+            upstream: upstreamErr,
+            // ⚠️ **不标记为不可重试**：这个错要能冒泡到 advice 层去降档重试。
+            //    但 client 层**自己不再重试**（下面 catch 里对同一档位的重复调用不额外烧额度）——
+            //    「换模型 / 减材料」是 advice 层按档位做的决定，每档只烧一次。
+            retryable: false,
+          });
+        }
+        return payload;
+      }
 
       if (payload.Code === 0) return payload.Data;
 
