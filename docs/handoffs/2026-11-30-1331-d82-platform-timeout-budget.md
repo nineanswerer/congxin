@@ -18,6 +18,8 @@
   **D82 包仍然要上传**（它就是「接受现状」的落地方式）。
 - **D82 已 commit 并 push**：`d821a03`（`fix(server): 平台3秒墙下让问它自己回真话`），origin/main 已同步。
 - **提报材料已备齐**：`docs/产品说明计划书.md` v1.2（新增 §5.10）+ 新建 `docs/提报清单.md`。
+- **演示视频已公开**（D83）：`docs/demo/congxin-demo.mp4` 已入库 → 链接
+  <https://github.com/nineanswerer/congxin/blob/main/docs/demo/congxin-demo.mp4>（GitHub API 匿名实测 size 正确、blob 页 200）。
 - 静态页 / 3D / 台词在正式域名上全绿，唯一红灯就是 `/api/advice`。
 
 ---
@@ -129,9 +131,11 @@
 2. ~~**用户拍板线上「问它」的最终口径**~~ —— ✅ **2026-11-30 13:3x 已拍板 (c) 接受现状，聚焦提报**
    （不追 60 秒超时、不做预置兜底；**D82 包仍然要上传**）。
    **接手的重点**：提报材料 —— `docs/提报清单.md`（12 个必交项 + 11 步操作顺序）与
-   `docs/产品说明计划书.md` v1.2（新增 §5.10）。**剩下的硬缺口两个**：
-   ① **演示视频的公网托管链接**（推荐 GitHub Release 资产，`gh release create` 可代跑，**需用户授权**）；
-   ② **3—5 人试用记录**（要真人）。
+   `docs/产品说明计划书.md` v1.2（新增 §5.10）。**硬缺口只剩一个**：
+   **3—5 人试用记录**（要真人）。
+   ① ~~**演示视频的公网托管链接**~~ —— ✅ **已解决（D83）**：视频提交进仓库 `docs/demo/`，
+   链接 <https://github.com/nineanswerer/congxin/blob/main/docs/demo/congxin-demo.mp4>，
+   说明在 `docs/demo/README.md`；**重录明确不排到 12-07 前**。
 3. **D82 提交入库** —— ✅ **已完成**：`d821a03` 已推 origin/main；
    收工提交（计划书 v1.2 + 提报清单 + D82 §十 拍板记录）见本文件末尾的提交条目。
 4. **AI Works 项目简介/说明**（提到 3D 场景）—— 草稿在 `docs/产品说明计划书.md` §附，等拍板后改平台。
