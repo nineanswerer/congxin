@@ -3379,3 +3379,136 @@ const material = buildMaterial(candidates, tier);   // ← 把 tier 整个当 op
 - **降档不是万能的**：三档全失败时仍然会失败（此时前端显示「知乎那边暂时不稳定，稍后重试」——**这是真话**）。
 - **三档全失败最多烧 3 次直答额度**（100 次/天那组）。演示时**同一个问题 5 分钟内重复问走缓存**，不烧额度。
 - `thinkingTimedOut` 是**进程级变量**：AI Works 多实例时该优化会失效（只是少一个优化，不致错）。
+
+---
+
+## D82 · 线上 433 真因 = 平台云函数 3 秒墙；改成「请求级预算 + 自己回真话」（2026-11-30）
+
+### 一、先纠正 D77 的归因
+
+D77 把线上 `/api/advice` 的 433 记成了「**上游**异步任务 3 秒没回就回 433」。
+**这个归因是错的**（D38 口径纪律：错了要显式纠正，不能悄悄改口）。
+
+线上 433 的**响应体原文**：
+
+```json
+{"ret_code":200401,"ret_msg":"<base64>","duration_in_ms":3000,"mem_usage_in_bytes":49102848}
+```
+
+- `ret_msg` 解 base64 = **`Invoking task timed out after 3 seconds`**（注意是 **Invoking**，不是 D77 记的 "Waiting"）；
+- `mem_usage_in_bytes` = 内存占用指标 —— **这是 CloudBase 运行时的字段，我们的错误信封里根本没有**；
+- `Content-Type` 是 **`text/plain`** —— **全仓 grep 确认：我们的服务器代码没有任何 `text/plain` 输出，也没有 `res.status(433)`**
+  （`server/src/lib/errors.js` → `server/src/index.js` 的统一错误出口只有 `res.status(apiError.httpStatus).json(apiError.toBody())`）。
+
+→ **结论：这个 433 是平台在我们函数还没来得及写响应之前把它掐了**，
+不是我们代码吐的。CloudBase 官方口径：
+`errCode -504003 / errMsg "Invoking task timed out after 3 seconds"` = **云函数默认 3 秒超时被强制终止**。
+
+### 二、为什么不是上游背锅（本地实测，`.ctx/probe-upstream.mjs`）
+
+| 上游调用 | 耗时 | 结果 |
+| --- | --- | --- |
+| `GET /api/v1/content/zhihu_search` | **709 ms** | 200 ✅ |
+| `POST /v1/chat/completions` · `zhida-fast-1p5` · 3 条 × 320 字 | **3,604 ms** | 200 ✅ `choices` 正常 |
+| `POST /v1/chat/completions` · `zhida-thinking-1p5` · 6 条 × 700 字 | **5,349 ms** | 200 ✅ `choices` 正常 |
+
+上游响应头 `server: BLB/25.12.0.2`（**知乎自己的负载均衡，不是 CloudBase**）→ 上游本身没在 3 秒处死。
+
+> ⚠️ **一处存疑，不藏**：D81 在**上游 200 错误体**里也见过同一句
+> `Invoking task timed out after 3 seconds`（`duration_in_ms: 3000`）。
+> 这说明知乎的直答服务**本身也很可能跑在 CloudBase 上、同样吃 3 秒默认值**。
+> 但这解释不了本地 3.6s / 5.3s 能成功 → 更可能是**两条链路各有一层 3 秒等待窗口、在不同网络路径下触发点不同**。
+> 这一层**没有进一步取证**，先记着。
+
+### 三、平台侧改不了（AI Works UI 勘查，浏览器只读）
+
+`https://www.zhihu.com/project/edit?projectId=240909&step=2` 上**只有**
+「上传源码 / 已填写 / 部署成功 / 重新上传 / 预览当前版本」——
+**没有运行日志入口，也没有超时时间设置项**。
+平台是「契约式全托管」，环境由平台代管；预览域名与正式域名指向**同一份不可变构建产物**。
+
+→ **我们改不了云函数的超时**。只能**让自己的函数在 3 秒墙内自己回话**。
+
+### 四、我们改了什么（D82 的主体）
+
+| 文件 | 改了什么 | 为什么 |
+| --- | --- | --- |
+| `server/src/config.js` | 新增 `adviceBudgetMs`（**仓库版 60_000**） | 一次「问它」的总预算；仓库版不受平台限制 → 保持 D77 的质量档行为 |
+| `server/src/zhihu/client.js` | `callUpstream(path, query, options)` 透传 `timeoutMs / maxAttempts / retryOnTimeout` | 让调用方能按「剩余预算」掐上游，不是写死 |
+| `server/src/zhihu/endpoints.js` | `zhihuSearch(query, count, options)`；`chatComplete(model, messages, {temperature, timeoutMs})` | 超时由调用方给，默认仍 `config.chatTimeoutMs` |
+| `server/src/services/advice.js` | ①`deadline = now + adviceBudgetMs`；②搜索按剩余预算掐；③**档位按剩余预算排序**；④每档上游超时 = 剩余预算（剩余 ≤250 ms 即停）；⑤预算耗尽 → 抛 `ApiError('ZHIHU_TIMEOUT')`；⑥缓存 TTL 拆分 | 见下 |
+| `scripts/make-delivery.js` | 新增**第 6 处** `config.js` 改写 → 交付版 `adviceBudgetMs: 2_000` | 平台墙是 3 秒 → 留 1 秒余量，防冷启动被砍 |
+
+**档位顺序按剩余预算自适应**（关键）：
+
+- 剩余 **≥ 10 秒** → **质量优先**：`thinking` + 全量 → `fast` + 全量 → `fast` + 精简（与 D77 一致）；
+- 剩余 **< 10 秒** → **速度优先**：`fast` + 2×240 → `fast` + 3×320 → `fast` + 6×700 → `thinking` + 6×700。
+  （直答耗时主要花在**材料预填充** → 材料砍小 = 更快。）
+
+**缓存 TTL 拆分**：候选池 **15 分钟** / 完整结果 **5 分钟**
+→ 重复问同一题时，搜索**不再吃掉**直答预算。
+
+**预算耗尽时的回话（契约标准信封，绝不甩平台裸体）**：
+
+- HTTP **504** + `code: "ZHIHU_TIMEOUT"`（该 code 早已在 `contracts/api.json`，标记 `retryable`）；
+- `user_hint` = 「知乎那边这次没在时间内回话，我先不给你一个没核对过出处的方案。过一会儿再问我一次。」；
+- `retry_after_ms: 3000`；
+- 上游**自身**失败（433 / 200401）仍保留上游信息 → 502 语义（不变）。
+
+**不做前端 `fast` 字段、也不改契约**（最小改动原则）：
+`ZHIHU_TIMEOUT` 早已在契约里，前端 `showFail` 已能显示 `user_hint` → 无需改契约与前端。
+
+### 五、为什么**不**改 `cloudbaserc.json`（想给云函数加 60 秒超时的那条路，先堵死）
+
+`congxin/cloudbaserc.json` = `{envId, functionRoot:".", functions:[{name, type:"HTTP", installDependency:true, runtime:"Nodejs20.19"}]}` ——
+**没有 `timeout` 字段**，因为：
+
+- 官方生成器 `cloudbase_runtime.py::cloudbaserc_descriptor` 是**固定投影**；
+- 官方校验器 `validate_deploy_output.py` 对它做**精确 dict 相等比对**（`if cloudbaserc != expected_cloudbaserc: errors.append(...)`）。
+
+→ **塞 `timeout` 会让官方校验直接 FAIL**（本轮实测：改之前校验是「deployment input validation passed」）。
+**是否赌平台「包校验」环节能不能吃下这个字段 → 留给用户拍板**（见第六节）。
+
+### 六、本地验证（`.ctx/verify-budget.mjs`，进程内直调 `buildAdvice`，真上游）
+
+| 路径 | 耗时 | 结果 |
+| --- | --- | --- |
+| ① 仓库版（预算 60 秒） | **12.2 s** / **18.1 s**（两次） | ✅ **真答案**：`verdict=partially_applicable` + **6 步方案 + 4 条真实出处**，非空 |
+| ② 交付副本 · 冷池（预算 2 秒） | **2,047 ms** | ✅ 我们自己的 **504 / ZHIHU_TIMEOUT** 信封（中文真话） |
+| ③ 交付副本 · 命中候选池 | **2,009 ms** | ✅ 同上，仍是 504（直答当前负载下 > 2 秒） |
+
+> 交付副本 `server/src/config.js` 已确认 `adviceBudgetMs: 2_000` ✅（make-delivery 自检「改写 config.js：6 处」）。
+
+### 七、新交付包指纹
+
+| 项 | 值 |
+| --- | --- |
+| 文件 | `%TEMP%\congxin\congxin.zip`（桌面副本 `C:\Users\steam\Desktop\congxin.zip`） |
+| 大小 | **3,463,920 字节** |
+| 条目数 | **92**（`scf_bootstrap` 0755 + 其余 91 个 0644；顶层前缀 `congxin/`） |
+| SHA-256（**对外只认这个**） | `a42e9960a111a9d485c6a84241d27f9cf2ffa2de0e3db3bbdd46cc81c138afae` |
+| 官方七步 | 全部 exit 0（`npm ci` 68 包 → `inspect` → `write_backend_runtime` → `write_deploy_descriptors` → **`validate_deploy_output`「deployment input validation passed」** → `settle_agent` → `create_project_archive`）→ `fix-zip-exec-bit.py` 复检全过 |
+| 包内容自检 | ✅ 无 `.env` / `node_modules` / `docs/` / `.git`；✅ 有 `secrets/access_secret`；✅ `config.js` 里是 2 秒预算、**不是** 60 秒 |
+
+> 旧包 `7bfb5fb7…`（D81，3,462,090 字节）**仍在线上跑**，待新包上传后替换。
+
+### 八、风险（不藏）
+
+- **新包上线后，`/api/advice` 预期是「我们自己的 504 + 中文真话提示」，不是实时答案。**
+  直答当前实测 3.6—18 秒，**2 秒预算内跑不出实时答案**。这是**从「假/脏错误」变成「诚实的失败」**，不是「功能复活」。
+- **失败也占直答额度**：每次尝试都会真的发一次上游请求 → 预算掐断时上游那一次也算。
+  演示时同一问题 5 分钟内重复问走缓存，不烧额度。
+- **没测过的**：新包上线后的**线上**行为（本次只做了本地进程内验证 + 官方校验；线上复测要等用户上传发布）。
+- **AI Works 无日志入口** → 线上出问题时**没有运行时日志可查**，只能靠响应体反推。
+- **`cloudbaserc` 加超时这条路仍开着**，但官方校验会精确比对 → 要先决定「赌不赌」。
+
+### 九、需要人拍板
+
+**线上「问它」的最终口径，三选一**：
+
+- **(a) 赌平台包校验**：交付包 `cloudbaserc.json` 加 `"timeout": 60` + 交付预算改回 45 秒。
+  若平台采纳 → 线上实时直答可复活；**风险**：官方精确比对 + 平台包校验可能直接拒包，**白费一次上传**。
+- **(b) 预置真实答案兜底**：离线生成带真实出处的快照，线上明确标注「不是实时结果」。
+- **(c) 接受现状**：线上「问它」回真话失败提示，把精力放到 12-05 提报。
+
+**D82 的代码本身不依赖这个选择** —— 三条路都能在 D82 之上继续走。

@@ -116,11 +116,11 @@ export async function getQuestionAnswers(questionUrl, limit = 5) {
  *    - `Article` → 专栏文章链接
  *    出处字段一律取这里的 `Title` + `Url`，**不由模型生成**（契约硬要求）。
  */
-export async function zhihuSearch(query, count = 10) {
+export async function zhihuSearch(query, count = 10, options = {}) {
   const data = await callUpstream('/api/v1/content/zhihu_search', {
     Query: query,
     Count: count,
-  });
+  }, options);
   return {
     items: data?.Items ?? [],
     hasMore: Boolean(data?.HasMore),
@@ -140,7 +140,7 @@ export async function zhihuSearch(query, count = 10) {
  *    放在 system 里，这两个模型都会**无视它**、自由发挥一篇长文；
  *    跟材料一起放进 user 消息才肯照格式输出。详见 `services/advice.js`。
  */
-export async function chatComplete(model, messages, { temperature = 0.7 } = {}) {
+export async function chatComplete(model, messages, { temperature = 0.7, timeoutMs } = {}) {
   const payload = await callUpstreamPost('/v1/chat/completions', {
     model,
     messages,
@@ -151,7 +151,10 @@ export async function chatComplete(model, messages, { temperature = 0.7 } = {}) 
     //   ① 推理模型真实耗时 20—35 秒 → 用 60 秒超时，**别用 10 秒**；
     //   ② **超时不重试** —— 超时多半已经计费了，再试就是白烧直答额度（100/天，最紧）；
     //   ③ 最多试 2 次（默认 4 次 × 60 秒 = 用户要等 4 分钟，太过分）。
-    timeoutMs: config.chatTimeoutMs,
+    // ⚠️ **D82（2026-11-30）**：`timeoutMs` 由调用方按**剩余预算**给 ——
+    //    线上平台有 3 秒墙，用 60 秒的话是我们被平台先杀掉，
+    //    客户端只看到一坨平台裸体，而不是我们自己的错误信封。
+    timeoutMs: timeoutMs ?? config.chatTimeoutMs,
     maxAttempts: 2,
     retryOnTimeout: false,
   });

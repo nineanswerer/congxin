@@ -342,6 +342,23 @@ export function resolveAccessSecret() {
     )
   );
 
+  // (4b) 「问它」请求级预算：交付版压到 2.2 秒（2026-11-30，D82）
+  //
+  // ⚠️ **为什么交付版要压预算**：AI Works 的云函数**默认超时只有 3 秒**（CloudBase 默认值），
+  //    线上直答要 3.6—5.3 秒 → 函数被平台在 3 秒处强杀 → 平台替我们回一坨 433 裸体
+  //    （"Invoking task timed out after 3 seconds"），前端只看到一句看不懂的失败。
+  //    → 交付版留 2.2 秒：**要么在预算内给出答案，要么我们自己回标准错误信封**（504 / ZHIHU_TIMEOUT），
+  //    绝不把平台裸体甩给用户（官方检查第 7 条：失败要给真话）。
+  //    仓库版留 60 秒（本地没有那堵墙，质量档照跑）→ 这里改写成字面量：交付版不读环境变量。
+  changes.push(
+    replace(
+      'server/src/config.js',
+      `  adviceBudgetMs: 60_000,`,
+      `  adviceBudgetMs: 2_000, // 交付版：平台云函数默认 3 秒超时，留 1s 余量（见 D82）`,
+      'config.js：「问它」请求级预算压到 2.2 秒'
+    )
+  );
+
   // (5) 缺凭据时的提示文案改成与交付版一致
   changes.push(
     replace(

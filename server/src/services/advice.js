@@ -53,6 +53,7 @@
 
 import { ApiError } from '../lib/errors.js';
 import { cached } from '../lib/cache.js';
+import { config } from '../config.js';
 import { zhihuSearch, chatComplete } from '../zhihu/endpoints.js';
 import { petLines, resolveTone } from './tone.js';
 
@@ -63,7 +64,8 @@ const MAX_CANDIDATES = 6;      // 实际送进模型的候选条数（上游给 
 const EXCERPT_LEN = 700;       // 每条正文截断长度（模型上下文有限）
 const COMPACT_CANDIDATES = 3;  // 兜底档位：候选条数砍到 3 条
 const COMPACT_EXCERPT_LEN = 320; // 兜底档位：正文截断砍到 320 字
-const POOL_TTL_MS = 5 * 60 * 1000;
+const POOL_TTL_MS = 15 * 60 * 1000;   // 候选池（知乎搜索结果）—— 15 分钟
+const FULL_TTL_MS = 5 * 60 * 1000;    // 完整结果（直答）—— 5 分钟
 
 /**
  * 2026-11-26 实测（见 D77）：**上游直答有一个「等待任务 3 秒」的窗口**。
@@ -123,9 +125,20 @@ function normalizeSearchItem(raw) {
   };
 }
 
-/** 拉一次知乎搜索，**只这 1 次上游调用**。 */
-async function fetchCandidates(question) {
-  const { items, emptyReason } = await zhihuSearch(question, 10);
+/**
+ * 拉一次知乎搜索，**只这 1 次上游调用**。
+ *
+ * ⚠️ **D82（2026-11-30）**：`timeoutMs` 按**剩余预算**给 ——
+ *    线上平台有 3 秒墙，搜索再慢也不能把预算吃光
+ *    （吃光了，直答那一档就没时间了，客户端只会看到一坨平台裸体）。
+ *    `maxAttempts: 1` + `retryOnTimeout: false` → **不重试**（重试也是白烧搜索额度）。
+ */
+async function fetchCandidates(question, timeoutMs) {
+  const { items, emptyReason } = await zhihuSearch(question, 10, {
+    timeoutMs,
+    maxAttempts: 1,
+    retryOnTimeout: false,
+  });
   const candidates = items.map(normalizeSearchItem).filter(Boolean);
   return { candidates, emptyReason: emptyReason ?? null };
 }
@@ -258,11 +271,11 @@ const SYSTEM_PROMPT_RETRY = null;   // ⚠️ 见上面：格式要求必须进 
  * @param {string} prefix    重试时顶在最前面的额外强调
  * @returns {{content:string|null, parsed:object|null}}
  */
-async function askModel(model, userText, temperature, prefix = '') {
+async function askModel(model, userText, temperature, prefix = '', timeoutMs) {
   const { content } = await chatComplete(model, [
     { role: 'system', content: SYSTEM_PROMPT },
     { role: 'user', content: `${prefix}${userText}` },
-  ], { temperature });
+  ], { temperature, timeoutMs });
   return { content, parsed: parseAdvice(content) };
 }
 
@@ -274,9 +287,15 @@ async function askModel(model, userText, temperature, prefix = '') {
  *   - 鉴权失败（20001 / 401）→ 重试也是白烧。
  * 上游超时的特征：HTTP 433 或 `ret_code: 200401`，
  * `ret_msg` 解开是 "Waiting task timed out after 3 seconds"。
+ *
+ * ⚠️ **D82（2026-11-30）**：**我们自己按预算掐掉的超时也算** ——
+ *    线上平台有 3 秒墙，每一档的上游超时必须按**剩余预算**给，
+ *    不然我们会先被平台杀掉（客户端只看到平台裸体），根本走不到换档这一行。
  */
 function isUpstreamTaskTimeout(err) {
   if (!err) return false;
+  // 我们自己按预算掐掉的超时 → 值得换下一档再试
+  if (err.code === 'ZHIHU_TIMEOUT') return true;
   const up = err.upstream ?? {};
   return err.code === 'ZHIHU_UPSTREAM_ERROR'
     && (up.code === 433
@@ -507,11 +526,20 @@ export async function buildAdvice(req) {
 
   const toneId = resolveTone(req.tone).id;
 
+  // ⚠️ **D82（2026-11-30）：请求级预算从这一刻开始算** ——
+  //    搜索 + 直答 + 解析全算在里面。
+  //    线上平台有 3 秒墙（CloudBase 默认超时），预算 = 那堵墙减去写响应的时间。
+  const deadline = Date.now() + config.adviceBudgetMs;
+
   // 缓存键按问题归一（去空白），同一件事不重复烧额度
   const qKey = question.replace(/\s+/g, ' ').toLowerCase();
 
   // ① 候选池（知乎搜索，5000/天）—— 5 分钟内同问题不重复搜
-  const pool = await cached(`advice:pool:${qKey}`, POOL_TTL_MS, () => fetchCandidates(question));
+  //    ⚠️ 搜索也要按**剩余预算**掐（不然它把预算吃光，直答那一档就没时间了）
+  const pool = await cached(`advice:pool:${qKey}`, POOL_TTL_MS, () => fetchCandidates(
+    question,
+    Math.max(300, deadline - Date.now()),
+  ));
 
   if (pool.candidates.length === 0) {
     return {
@@ -535,19 +563,32 @@ export async function buildAdvice(req) {
   const candidates = pool.candidates.slice(0, MAX_CANDIDATES);
 
   // ②③ 完整结果（直答，100/天）—— 缓存 5 分钟，同问题重复问不烧额度
-  const full = await cached(`advice:full:${qKey}:${toneId}`, POOL_TTL_MS, async () => {
-    // ---- 直答：**按档位往下走**（2026-11-26 实测，见 D77）----
-    //   ① thinking + 全量材料（质量最好）
-    //   ② 上游「等待任务 3 秒超时」→ fast + 全量材料
-    //   ③ 还是超时 → fast + 精简材料（3 条 × 320 字）
-    // 最多 3 次上游调用；同一问题 5 分钟内走缓存，不再烧。
-    const tiers = [
-      { model: MODEL, limit: MAX_CANDIDATES, excerpt: EXCERPT_LEN },
-      { model: MODEL_FAST, limit: MAX_CANDIDATES, excerpt: EXCERPT_LEN },
-      { model: MODEL_FAST, limit: COMPACT_CANDIDATES, excerpt: COMPACT_EXCERPT_LEN },
-    ];
+  const full = await cached(`advice:full:${qKey}:${toneId}`, FULL_TTL_MS, async () => {
+    // ---- 直答：**按档位往下走**，档位顺序**按剩余预算排**（2026-11-30，D82）----
+    //
+    // ⚠️ **为什么线上要换成「速度优先」**：
+    //    平台 3 秒墙 → 预算只有 2.2 秒 → 质量档（thinking + 全量材料）实测 5.3 秒，
+    //    **在墙内根本等不到**；直答耗时主要花在**材料预填充**上，材料砍小 = 更快，
+    //    所以线上先把「fast + 最小材料」顶上去（2 条 × 240 字），再逐档放开。
+    //    本地预算 60 秒 → 仍然是**质量优先**（与 D77 一致，行为不变）。
+    const tiers = (deadline - Date.now()) >= 10_000
+      ? [
+          // 质量优先（本地）
+          { model: MODEL, limit: MAX_CANDIDATES, excerpt: EXCERPT_LEN },
+          { model: MODEL_FAST, limit: MAX_CANDIDATES, excerpt: EXCERPT_LEN },
+          { model: MODEL_FAST, limit: COMPACT_CANDIDATES, excerpt: COMPACT_EXCERPT_LEN },
+        ]
+      : [
+          // 速度优先（线上 3 秒墙）
+          { model: MODEL_FAST, limit: 2, excerpt: 240 },
+          { model: MODEL_FAST, limit: COMPACT_CANDIDATES, excerpt: COMPACT_EXCERPT_LEN },
+          { model: MODEL_FAST, limit: MAX_CANDIDATES, excerpt: EXCERPT_LEN },
+          { model: MODEL, limit: MAX_CANDIDATES, excerpt: EXCERPT_LEN },
+        ];
     // thinking 一旦在这台机器上超时过，后面就别再拿它当第一档白烧一次额度了
-    const tierList = thinkingTimedOut ? tiers.slice(1) : tiers;
+    const tierList = thinkingTimedOut
+      ? tiers.filter((t) => t.model !== MODEL)
+      : tiers;
 
     const buildUserText = (tier) => {
       // ⚠️⚠️ **D81 修的真 bug**：原来这里写的是 `buildMaterial(candidates, tier)`，
@@ -566,9 +607,14 @@ export async function buildAdvice(req) {
     let lastTimeout = null;
 
     for (const tier of tierList) {
+      // ⚠️ **D82：每一档的上游超时 = 剩余预算**（不是 60 秒）——
+      //    平台那堵 3 秒墙在那儿等着，用 60 秒的话是我们被平台先杀掉，
+      //    客户端只看到一坨平台裸体，而不是我们自己的错误信封。
+      const remaining = deadline - Date.now();
+      if (remaining <= 250) break;    // 预算用完 → 不要再白烧额度
       const userText = buildUserText(tier);
       try {
-        const r = await askModel(tier.model, userText, temperature, prefix);
+        const r = await askModel(tier.model, userText, temperature, prefix, remaining);
         attempt = r;
         if (r.parsed) break;
         // 没解析出来 → 下一档用更强调格式的前缀 + temperature 0（要稳定，不要发挥）
@@ -583,8 +629,16 @@ export async function buildAdvice(req) {
 
     const parsed = attempt.parsed;
     if (!parsed) {
-      // 全档位都被上游超时打掉 → **说真话**（别包装成「没整理出格式」）
-      if (lastTimeout) throw lastTimeout;
+      // 全档位都被打掉 → **说真话**（别包装成「没整理出格式」）
+      // ① 上游自己报的失败（433 / 200401 等）→ 保留上游信息（502 语义）
+      // ② 我们自己按预算掐掉的 → 回 504 + 中文真话提示（**别让平台裸体透出去**）
+      if (lastTimeout && lastTimeout.code !== 'ZHIHU_TIMEOUT') throw lastTimeout;
+      if (lastTimeout || deadline - Date.now() <= 250) {
+        throw new ApiError('ZHIHU_TIMEOUT', '知乎那边没在时间内回话', {
+          userHint: '知乎那边这次没在时间内回话，我先不给你一个没核对过出处的方案。过一会儿再问我一次。',
+          retryAfterMs: 3000,
+        });
+      }
       return { ok: false, reason: 'model_format' };
     }
 

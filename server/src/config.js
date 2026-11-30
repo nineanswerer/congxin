@@ -122,6 +122,20 @@ export const config = {
    */
   chatTimeoutMs: 60_000,
 
+  /**
+   * 「问它」一次请求的**总预算**（毫秒）—— 2026-11-30 实测（见 D82）。
+   *
+   * ⚠️ **AI Works 的云函数默认超时只有 3 秒**（CloudBase 默认值）：
+   *    线上直答要 3.6—5.3 秒 → 函数被平台在 3 秒处强杀 →
+   *    平台替我们回了一坨 433 裸体（"Invoking task timed out after 3 seconds"），
+   *    我们的 Express 根本没来得及写响应（错误出口只有 JSON，**永远吐不出 text/plain**）。
+   *    → 交付版把预算压到 **2.2 秒**：**要么在预算内给出答案，
+   *    要么由我们自己回契约里的标准错误信封**（504 / ZHIHU_TIMEOUT），
+   *    **绝不把平台的裸体甩给用户**（官方检查第 7 条：失败要给真话）。
+   *    本地版留 60 秒 —— 本地没有那堵 3 秒墙，质量档照跑（与 D77 一致）。
+   */
+  adviceBudgetMs: 60_000,
+
   retryBaseMs: 1200,
 
   upstreamBase: 'https://developer.zhihu.com',

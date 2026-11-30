@@ -88,8 +88,8 @@ function detectUpstreamErrorBody(payload) {
   };
 }
 
-export async function callUpstream(path, query = {}) {
-  return callUpstreamJson(path, { method: 'GET', query });
+export async function callUpstream(path, query = {}, options = {}) {
+  return callUpstreamJson(path, { method: 'GET', query, ...options });
 }
 
 /**
