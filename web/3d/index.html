@@ -157,7 +157,6 @@
   </div>
   <div class="row">
     <button class="go" id="cAct">动作</button>
-    <button class="go" id="cGo">进去看看 →</button>
     <button class="x" id="cClose">关闭</button>
   </div>
 </div>
@@ -5552,9 +5551,7 @@ function updateSpots() {
 
 /* —— 底部卡片 —— */
 const card = document.getElementById('card');
-const cGo = document.getElementById('cGo');
 let cardName = null;
-const hasPages = location.protocol !== 'file:';   // 单文件本地打开时没有子页面
 function openCard(name, slot) {
   const it = ITEMS[name]; if (!it) return;
   if (BACKEND_ITEMS.includes(name)) {         // 接了后端的物件：由 web/js/3d-bridge.js 接管
@@ -5576,11 +5573,9 @@ function openCard(name, slot) {
   actFor = ACTIONS[name] || null;
   cAct.style.display = actFor ? 'inline-block' : 'none';
   if (actFor) cAct.textContent = actFor.label();
-  cGo.style.display = hasPages ? '' : 'none';
   card.classList.add('show');
 }
 function closeCard() { card.classList.remove('show'); cardName = null; hideJudge(); CONGXIN.close(); }
-cGo.onclick = () => { if (cardName) location.href = 'item-' + ITEMS[cardName].id + '.html'; };
 document.getElementById('cClose').onclick = closeCard;
 
 let downAt = null;

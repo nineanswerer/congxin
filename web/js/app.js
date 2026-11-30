@@ -660,7 +660,8 @@ async function loadViewpoints() {
  * 原来那块是「照镜子 · 认知闭环」面板（`#panel-mirror` + 4 个空 div：
  * `mirror-quiz` / `mirror-fracture` / `mirror-situation` / `mirror-terrain`）。
  * 认知闭环下线后那 4 个 div 没人用了 —— 我们**把面板内容整个换掉**
- * （`panel.innerHTML = ...`），队友什么时候从他文件里删掉那 4 个 div 都行，**不影响我们跑**。
+ * （`panel.innerHTML = ...`）。**D80：那 4 个 div 与对应 CSS 已由用户拍板删干净**，
+ * `#panel-mirror` 这个宿主 id 保留着，**不许改名、不许删**（契约 `index_ids` 里冻结着）。
  *
  * ⚠️ 那个 tab 按钮的标题（「照镜子 · 认知闭环」）也在 index.html 里，同样是队友的地盘 →
  *    我们**只在它还是旧值时**才改掉它；他要是自己改过标题，我们的代码就不动（免得两边打架）。
@@ -744,6 +745,29 @@ function renderHeroAsk() {
   }
 
   return changed;
+}
+
+/**
+ * 首屏挂一个「进它的 3D 房间」入口（D80）。
+ *
+ * **为什么在 JS 里建 DOM**：web/index.html 归队友所有（D65）——
+ * 我们要新增界面元素一律在 web/js/ 里建，不改 index.html
+ * （见 contracts/ui-contract.json 的 rules 第 3 条）。
+ *
+ * **为什么需要它**：3D 场景（书房 / 立镜 / 书架 / 信箱 / 冰箱 / 记忆墙）早就接好了
+ * 后端真实接口，但产品里**一处入口都没有** —— 访问者从 /web/ 进来看不到它，
+ * 只有手敲 /web/3d/ 才进得去，评审与评委同样看不到。
+ */
+function initRoomEntry() {
+  if ($('#btn-3d-room')) return;      // 已经挂过就别重复
+  const host = $('.ch__actions');
+  if (!host) return;
+  const link = document.createElement('a');
+  link.className = 'ch__btn ch__btn--ghost';
+  link.id = 'btn-3d-room';
+  link.href = '/web/3d/';
+  link.innerHTML = '<i class="ri-home-4-line" aria-hidden="true"></i>进它的 3D 房间';
+  host.appendChild(link);
 }
 
 /** 演示用的示例问题 —— 都是**真实的困境**，不是编出来的文案。 */
@@ -1126,6 +1150,9 @@ async function init() {
   const heroChanged = renderHeroAsk();
   if (heroChanged.length) console.log('[从心] 首屏口径已切「问它」：', heroChanged.join(', '));
 
+  // 首屏挂 3D 房间入口（3D 场景早就接好接口了，但产品里没入口 —— D80）
+  initRoomEntry();
+
   renderAskPanel();
   renderCards();
   await loadProfile();
@@ -1166,10 +1193,9 @@ async function init() {
   // 事件
   $('#btn-feed').addEventListener('click', feed);
   $('#btn-views').addEventListener('click', loadViewpoints);
-  // ⚠️ 工作台那颗「看一次断层」按钮（`#btn-tension`）在 `web/index.html` 里 ——
-  //    那是**队友的地盘**（D65），而认知闭环已经下线（D66），这颗按钮背后没有功能了。
-  //    我们**不再绑它的 handler**（绑了也是坏的），请队友把它从 index.html 里删掉。
-  //    契约 `contracts/ui-contract.json` 里的 `btn-tension` 也已释放 —— 不再是钩子。
+  // ⚠️ D80：工作台原来那两颗「看一次断层」/「看认知版图」按钮（`#btn-tension` / `#btn-terrain`）
+  //    在 `web/index.html` 里，认知闭环下线（D66）后背后没有功能 —— **已由用户拍板删除**，
+  //    对应的 CSS 规则也一并清了。我们这边**从来没有绑过它们的 handler**，现在也不用管了。
 
   // 双模式切换（Apple HIG Step 8）：右下角按钮切 light/dark，记住选择
   const themeBtn = $('#theme-toggle');

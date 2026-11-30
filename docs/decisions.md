@@ -3209,3 +3209,59 @@ SHA-256 `d3141460c834c3c19c41e21ab1f5c4d7157160bc01bee33ef0ca4755f71793a7`；
 - **正式域名还没换到这个包**：AI Works 上传侧的 `POST https://media.zhihu.com/zos/api?action=ApplyUpload` 仍是 **401 signature verification failed**（11-29 17:0x 实测：`precheck` 200 → `zos/api` 401），与 11-22（D52）同一个平台侧故障，**不是我们的包的问题**。历史解法是用户在自己的 Chrome / Edge 手动传同一个 ZIP（D70 / D74 都是这么成功的）。
 - 在包传上去之前，线上仍是**旧包**：three 走 CDN、`/api/advice` 仍 433。3D 的镜子在正式域名上现在是坏的。
 
+
+---
+
+## D80 · 认知地图残留字段清理 + 3D 与新版建立关系（2026-11-29）
+
+**背景**：用户 11-29 指出两件事 —— ①「新版怎么和 3D 没有任何关系呢？」②「这个 3D 不是认知地图的部分，请将项目中关于『认知地图』有关的字段删除」。
+
+**先说清楚一件容易搞混的事**：3D 房间（书房 / 立镜 / 书架 / 信箱 / 冰箱 / 记忆墙）是**队友的另一件独立作品**（D78 从 `apartment.html` 移植进来的四居室），**不是**认知地图那条线的「真 3D 推镜」—— 后者随 D66 认知闭环整条下线。**D78 之前 3D 页还照抄着已下线的认知闭环概念**（D78 决策里点名要清理的 `session.unresolvedTensions` 等），D80 把这条线彻底清干净。
+
+### 一、认知地图 / 断层相关字段清理（用户四项拍板）
+
+| # | 范围 | 用户拍板 | 执行 |
+| --- | --- | --- | --- |
+| 1 | 台词目录 14 句 | **一起删**（覆盖 D68） | 删 `mirror`（照镜子）、`fracture`（断层断言）两句 → **12 句**。`contracts/tone.json`（gentle + lively 共 4 行）+ `line_keys` 减 2 项；`contracts/api.json` 的 `PetLines.required` 与两处 properties 块；`server/src/services/tone.js` 删 `out.fracture = null` 与相关 jsdoc |
+| 2 | 队友文件里的哑按钮 / 空 div / 旧 tab 标题 | **删，但先给用户看清单** | 清单已列，用户 11-29 勾「照清单全删」→ 见下 |
+| 3 | 契约里的「已作废」记录型字段 | **留** | `contract.json` 的 4 条 `voided_endpoints`、`api.json` 的 `revoked_mirror_step` / `revoked_terrain_form`、`CONTRACTS.md` 的作废说明**全部保留**——**对评审是加分**：能看出方向调整过，不是假装没发生过 |
+| 4 | 演示视频 | **不重录** | 如实说明差异：视频镜 3 会拍到「看一次断层」「看认知版图」两颗哑按钮，删后线上不再有 |
+
+**队友文件删除清单**（`web/index.html` 归 5zdz5，已按用户拍板执行）：
+
+- `web/index.html:239` `#btn-tension`「看一次断层」→ 删
+- `web/index.html:240` `#btn-terrain`「看认知版图」→ 删
+- `web/index.html:247` tab 标题「照镜子 · 认知闭环」→ 改成「问它」
+- `web/index.html:252` `#panel-mirror` 的 `aria-label`「照镜子结果」→ 改成「问它结果」
+- `web/index.html:253` 四个空容器 `#mirror-quiz` / `#mirror-fracture` / `#mirror-situation` / `#mirror-terrain` → 删
+- `web/css/app.css`：`.fracture` / `.fracture .label`、整段「三层地形」样式（`.iris-panel` / `.terrain-wrap` / `.terrain` / `.terrain.is-zoom` / `.layer` 及其 4 个 `[data-layer]` 变体 / `.layer-overlay` / `.layer svg` / `.layer .lname` / `.layer .lblock` / `.layer .lsub` / `.terrain-hint` / `.fracture-line` / `@keyframes pulse`）、两处媒体查询里的 `.terrain-wrap` → 全删
+
+**已核实的两件事**（不是猜的）：
+
+1. **这些 CSS 类在当前页面无人引用** —— `web/assets-kit/` **不加载 `app.css`**（它有自己的一套同名 `.layer`，互不影响）。
+2. **`@keyframes pulse` 只被同段的 `.fracture-line` 用**；`web/3d/index.html` 里的 `pulse` 是它**自己文件内**的独立定义，删掉 app.css 的不影响 3D 页。
+
+**`#panel-mirror` / `data-tab="mirror"` 这两个 id 保留不改名**（用户 11-29 明确选「不改 id」）：它们是「问它」面板的宿主，我方 JS 整块替换其内容；改名要同步 `app.js` / `onboarding.js` / `demo.js` / `ui-contract.json` 四处，且队友若有引用会断。**契约 `index_ids` 里 `panel-mirror` 继续冻结着，不许删不许改名。**
+
+### 二、让新版和 3D 建立关系
+
+1. **工作台首屏加入口**（D80）：`web/js/app.js` 的 `initRoomEntry()` 在首屏 `.ch__actions` 注入 `<a id="btn-3d-room" class="ch__btn ch__btn--ghost" href="/web/3d/">进它的 3D 房间</a>`。**新增界面元素一律在 `web/js/` 建 DOM，不改队友 `index.html`**（D65 目录所有权）；新 id 登记进 `contracts/ui-contract.json` 的 `js_owned_ids`。
+2. **修 `/web/3d/` 的 302 自循环**（D80 实测发现的真 bug）：原来 `app.get('/web/3d', → redirect)` 与 `app.get('/web/3d/', handler)` **并列**，而 **Express 默认不是严格路由** → 带斜杠路径也被重定向到自己 → 浏览器最后落在 `/`，**3D 页根本打不开**。改为**单条**路由 + `req.originalUrl` 判尾斜杠。**尾斜杠必须保留**：3D 页的 importmap 用 `../vendor/three/…` 相对路径解析。
+3. **删 3D 页的死链按钮**「进去看看 →」：它跳 `item-<id>.html`，**仓库里根本不存在这个文件** → 正式环境必 404。连带删掉 `cGo` 声明与 `hasPages` 定义。
+4. **`scripts/make-delivery.js` 的证据行同步**：官方 `backend_html_pages.py` 校验 `Line + Text` 与源码**逐字一致**，证据行已从 `app.get('/web/3d/', scene3dHandler);` 改成 `app.get('/web/3d', (req, res) => {`——**不同步就出不了包**。
+5. **计划书新增 §5.8「3D 房间」**：写的是真实接线（立镜 → `POST /api/advice`、书架/信箱 → 收藏接口、记忆墙 → 本机），并**明确写清 3D 房间不是认知地图的 3D 推镜**；原 §5.8 部署包顺延为 §5.9。
+6. **AI Works 项目简介草稿**（用户已批准「我起草你拍板」）：在计划书 §附 加了「它还住在一间屋子里」一段，讲 3D 房间与五件接了后端的物件。
+
+### 三、实测（本轮全部本地实跑，不是查文件）
+
+- 契约自检 **PASS 14 / WARN 0 / FAIL 0**（台词项显示「2 个语气 / 12 句台词」）。
+- 编码自检全过（BOM=N / U+FFFD=0 / CRLF=0），16 个文件逐个验。
+- **`.ctx/verify-room-entry.mjs`**：台词 12 key、无 `mirror`/`fracture`；3D 入口存在且可见（`{"text":"进它的 3D 房间","href":"/web/3d/","visible":true}`）；**点进去落在 `/web/3d/`**（302 自循环已修）；3D 场景就绪；**three 从 `/web/vendor/three/three.module.min.js` 本地加载**；死链按钮 `cGo` 已不在；**console errors 0**。
+- **`.ctx/verify-ask-panel.mjs`**（本轮新写）：哑按钮 `false`、空容器 `false`、**页面正文里「断层」「认知版图」「认知闭环」「认知地图」四个词一个都不出现**、tab 标题「问它」、「问它」面板正常渲染（`#ask-input` + `#btn-ask` 都在）、3D 入口在位、**console errors 0**。
+
+### 四、风险（不藏）
+
+- **交付包要重出**：桌面上那个 `congxin.zip`（SHA `0f823300…`）**含 302 自循环 bug**，`/web/3d/` 打不开。**它作废**，本轮出新的。
+- **正式域名仍是旧包**：AI Works 上传侧 `ApplyUpload` 仍 401（平台侧 OSS 签名故障，非包的问题）→ 仍需**用户在自己 Chrome / Edge 手动传**。正式域名上 `three` 走 CDN、`/api/advice` 仍 433、3D 页无入口。
+- **演示视频与线上有差异**：镜 3 会拍到那两颗已删的哑按钮（用户拍板不重录，如实说明）。
+- **`panel-mirror` 这个 id 在源码里还带着「mirror」字样**：是用户拍板保留的宿主 id，**不是漏删**；`contracts/ui-contract.json` 已写明这一点。

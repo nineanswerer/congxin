@@ -65,7 +65,7 @@ function escapeText(s) {
  * ⚠️ 目标 id 全部是**我们自己在 web/js 里建的 DOM**（`#ask-input`），
  *    或者 index.html 里队友给的老钩子（`#ch-pet` / `#btn-feed` / `#tabs`）。
  *    认知闭环那几个钩子（`#mirror-quiz` / `#btn-tension` / `#btn-terrain` …）
- *    已经随闭环下线**释放**给队友了 —— 引导里不许再指向它们。
+ *    已随闭环下线**释放**，**D80 起从 index.html 里删干净了** —— 引导里不许再指向它们。
  */
 const STEPS = [
   {

@@ -84,7 +84,9 @@ export class Pet {
     const prev = this.toneId;
     this.setTone(catalog);
     if (prev && prev !== catalog?.tone) {
-      this.say('mirror', { note: `语气已切到「${catalog?.name ?? catalog?.tone}」` });
+      // ⚠️ 这里**不用台词目录里的 key**：语气切换提示是一句系统说明，不是桌宠台词，
+      //    前端自己编一句「换个口气」的话会变成第二个真相源。
+      this.sayText(`语气已切到「${catalog?.name ?? catalog?.tone}」`, { note: '只换说法，事实口径不变' });
     }
     return catalog;
   }
@@ -216,7 +218,7 @@ export class Pet {
 
   /**
    * 说一句话。
-   * @param {string} key 台词 key（契约里的 14 个之一）
+   * @param {string} key 台词 key（契约里的 12 个之一）
    * @param {{note?:string, highlight?:string, ms?:number}} opts
    */
   say(key, opts = {}) {

@@ -127,12 +127,24 @@ export function checkBuildTree(root) {
   try {
     const tone = JSON.parse(readText('contracts/tone.json'));
     const lineCount = Object.keys(tone.lines?.gentle ?? {}).length;
+    // ⚠️ 下限不写死具体数字（D80：台词从 14 减到 12）——
+    //    与 scripts/check-contract.ps1 第 13 项同一口径：≥10 key，且每个语气都必须给全部台词。
+    const toneOpts = (tone.options ?? []).map((o) => (typeof o === 'string' ? o : o.id)).filter(Boolean);
+    const missing = [];
+    for (const opt of toneOpts) {
+      const lines = tone.lines?.[opt] ?? {};
+      for (const key of Object.keys(tone.lines?.gentle ?? {})) {
+        if (!Object.prototype.hasOwnProperty.call(lines, key)) missing.push(`${opt}.${key}`);
+      }
+    }
     if (tone.default !== 'gentle') {
       fail.push(`语气默认值不是 gentle（实际 ${tone.default}）`);
-    } else if (lineCount < 14) {
-      fail.push(`语气台词不足 14 句（实际 ${lineCount}）`);
+    } else if (lineCount < 10) {
+      fail.push(`语气台词不足 10 句（实际 ${lineCount}）`);
+    } else if (missing.length) {
+      fail.push(`语气缺台词：${missing.join('、')}`);
     } else {
-      pass.push(`语气契约可解析，默认 gentle，${lineCount} 句台词`);
+      pass.push(`语气契约可解析，默认 gentle，${lineCount} 句台词 × ${toneOpts.length} 个语气`);
     }
   } catch (err) {
     fail.push(`契约 tone.json 解析失败：${err.message}`);
@@ -195,8 +207,10 @@ export function checkBuildTree(root) {
 
   // ---------------------------------------------------------- 5. 静态挂载
   const staticSrc = readText('server/src/lib/web-static.js');
-  const mountsAssets = staticSrc.includes("app.use('/assets'");
-  const mountsWeb = staticSrc.includes("app.use('/web'");
+  // ⚠️ 匹配要忽略换行：`app.use(\n  '/assets',` 这种多行写法也算挂上了（D80 修的坑：
+  //    单行 includes 匹配不到 → 误报「静态挂载缺 /web/ 或 /assets/」）。
+  const mountsAssets = /app\.use\(\s*['"]\/assets['"]/.test(staticSrc);
+  const mountsWeb = /app\.use\(\s*['"]\/web['"]/.test(staticSrc);
   const mountsRoot = /app\.use\(\s*['"]\/['"]\s*,\s*express\.static/.test(staticSrc);
   if (mountsAssets && mountsWeb && !mountsRoot) {
     pass.push('静态只挂 /web/ 与 /assets/，没把仓库根挂出去');

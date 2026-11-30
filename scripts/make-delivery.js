@@ -733,7 +733,7 @@ function writeHtmlPages() {
   const indexHandlerLine = "app.get('/web/', indexHandler);";
   const redirectLine = "app.get('/', (req, res) => res.redirect(302, '/web/'));";
   const mountLine = 'const web = mountWeb(app);';
-  const scene3dRouteLine = "app.get('/web/3d/', scene3dHandler);";
+  const scene3dRouteLine = "app.get('/web/3d', (req, res) => {";
   const scene3dReadLine = "const raw = readFileSync(join(webDir, '3d', 'index.html'), 'utf8');";
 
   const pages = [

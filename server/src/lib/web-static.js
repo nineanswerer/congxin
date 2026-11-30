@@ -270,8 +270,17 @@ export function mountWeb(app) {
       });
     }
   };
-  app.get('/web/3d', (req, res) => res.redirect(302, '/web/3d/'));
-  app.get('/web/3d/', scene3dHandler);
+  // ⚠️ Express 默认**不严格路由**：`app.get('/web/3d', …)` 同时匹配 `/web/3d` 与
+  //    `/web/3d/`。若两条规则各管一头，带斜杠的那个会被重定向到**自己** → 302 死循环
+  //    （11-29 实测：浏览器最后落到 `/`）。所以只用一条规则，自己判断有没有尾斜杠。
+  //
+  //    尾斜杠必须留着：3D 页的 importmap 用相对路径 `../vendor/three/…`，
+  //    页面 URL 少了尾斜杠就会解析成 `/vendor/three/…` → 404。
+  app.get('/web/3d', (req, res) => {
+    const path = String(req.originalUrl || '').split('?')[0];
+    if (path.endsWith('/')) return scene3dHandler(req, res);
+    return res.redirect(302, '/web/3d/');
+  });
 
   // ---- 首屏 module 依赖图（D74）----
   //

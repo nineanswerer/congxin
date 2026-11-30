@@ -1,7 +1,7 @@
 {
   "version": 2,
   "updated": "2026-11-24",
-  "purpose": "web/index.html 归队友（5zdz5）所有，但我们的 JS 靠一批 id / class / data 属性取元素。这份文件把「不许动的钩子」冻结下来，scripts/check-contract.ps1 第 14 项会校验：队友改坏一个钩子，提交当场报 FAIL。\n\n⚠️ **2026-11-24（D66）：认知闭环下线，六个旧钩子已释放。** `btn-tension` / `btn-terrain` / `mirror-quiz` / `mirror-fracture` / `mirror-situation` / `mirror-terrain` 对应的功能**已经不存在了**（后端接口、前端渲染、引导指向全部删除），所以它们**不再受保护** —— 队友可以放心从 index.html 里删掉。我们这边的「问它」面板是**在 `web/js/` 里用 JS 重新搭的**（`#panel-mirror` 的内容由 `app.js` 的 `renderAskPanel()` 整个换掉），**不改 index.html 一个字**。",
+  "purpose": "web/index.html 归队友（5zdz5）所有，但我们的 JS 靠一批 id / class / data 属性取元素。这份文件把「不许动的钩子」冻结下来，scripts/check-contract.ps1 第 14 项会校验：队友改坏一个钩子，提交当场报 FAIL。\n\n⚠️ **2026-11-29（D80）：认知闭环那批旧钩子已从 index.html 里彻底删掉。** `btn-tension` / `btn-terrain` / `mirror-quiz` / `mirror-fracture` / `mirror-situation` / `mirror-terrain` 这六个 id 背后的功能早已不存在（D66 下线），这次连元素本身和对应的 CSS 规则一起清了 —— **谁都不用再留着它们**。我们这边的「问它」面板是**在 `web/js/` 里用 JS 重新搭的**（`#panel-mirror` 这个宿主 id 保留不动，内容由 `app.js` 的 `renderAskPanel()` 整个换掉）。",
   "index_html_owner": "5zdz5",
   "contract_owner": "nineanswerer",
   "rules": [
@@ -11,7 +11,7 @@
     "确实要动某个钩子：先改这份文件、再改我们的 JS，两边一起提 PR；不要只改一边。",
     "CSS 里的类名如果也是 JS 的取元素钩子（index_classes 那几项），改类名同样算动钩子。",
     "反过来也一样：我们的 JS 造出来的元素身上带几十个类名（card / daily-item / pc__* / ob__* …），队友改 CSS 时可以改规则内容，但别把我们要用的类名改掉；要改名先跟我们说一声，两边一起改。",
-    "⚠️ **已释放的钩子**（认知闭环那一批）不在上面两份名单里 —— 看到 index.html 里还留着 `btn-tension` / `btn-terrain` / `mirror-*` 那几个，**那是待清理的历史残留，删掉即可**，我们这边已经不引用它们了。"
+    "⚠️ **已释放的钩子**（认知闭环那一批）不在上面两份名单里 —— `btn-tension` / `btn-terrain` / `mirror-quiz` / `mirror-fracture` / `mirror-situation` / `mirror-terrain` **已于 D80 从 index.html 与 app.css 里删干净**，不需要再管。`#panel-mirror` 这个宿主 id 保留着（装的是「问它」面板），**不许删、不许改名**。"
   ],
   "index_ids": [
     "btn-feed",
@@ -60,6 +60,7 @@
   "js_owned_ids": [
     "ask-input",
     "ask-result",
+    "btn-3d-room",
     "btn-ask",
     "pc-form",
     "pc-input",

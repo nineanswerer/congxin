@@ -14,7 +14,7 @@
  * ## 语气只影响「桌宠自己说的话」
  *
  * `lines` 里的台词随语气变；
- * **数据陈述句不受影响** —— 断层 label、证据、置信度说明是事实陈述，
+ * **数据陈述句不受影响** —— 证据、置信度说明是事实陈述，
  * 换个口气不会让它更真，也不会让它更假。
  *
  * ⚠️ 默认值是**被用户拍板过的**，所以 `scripts/check-contract.ps1` 第 13 项会机器校验
@@ -50,7 +50,7 @@ export function line(tone, key, vars = {}) {
  * 不用先判断这个接口有没有这个 key。
  *
  * @param {string} tone
- * @param {{signalCount?:number, hasFracture?:boolean, insufficient?:boolean}} vars
+ * @param {{signalCount?:number, insufficient?:boolean}} vars
  */
 export function petLines(tone, vars = {}) {
   const t = resolveTone(tone);
@@ -61,7 +61,6 @@ export function petLines(tone, vars = {}) {
     out[key] = line(t.id, key, { signalCount: n });
   }
   // 状态门控：不适用的台词给 null，而不是给一句用不上的漂亮话
-  if (!vars.hasFracture) out.fracture = null;
   if (!insufficient) out.insufficient = null;
   return out;
 }
