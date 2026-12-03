@@ -20,6 +20,8 @@
      11. API 契约 api.json 是否存在、可解析、11 个核心接口齐全、出处三件套与 user_hint 必填、登录两模式齐全、卡片沿用 SourceCard、「问它」无出处不给方案、已撤销的认知闭环接口不许回来
      12. 分类体系 taxonomy.json 是否存在、可解析、类目字段齐全、unknown 兜底在位
      13. 语气契约 tone.json 是否存在、可解析、**默认语气是不是 gentle**、两个语气台词是否齐全
+     14. 界面契约 ui-contract.json 登记的 id / class / data 属性是否都还在 index.html 里
+     15. 首屏**外链样式表是否非阻塞**（D86：渲染阻塞的外链会让大陆普通网络白屏 30 秒）
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts/check-contract.ps1
@@ -522,6 +524,26 @@ if (-not (Test-Path -LiteralPath $uiPath)) {
         }
     } catch {
         Add-Result 'FAIL' '界面契约 ui-contract.json' ('解析失败：' + $_.Exception.Message)
+    }
+}
+
+# ---------------------------------------------------------------- 15. 首屏外链样式表非阻塞（D86）
+# 渲染阻塞的外链样式表会让大陆普通网络下的用户**白屏 30 秒**（2026-12-03 实测 FCP 31260ms）。
+# 开发机挂着本机代理所以 Google Fonts 是通的，评委和试用者不通 → 这个坑只有上线才会撞。
+# 这里验的是**服务端实际下发的 HTML**（源码里的 link 保持原样，改动只发生在响应里）。
+$fpScript = Join-Path $Root 'scripts\check-first-paint.mjs'
+if (-not (Test-Path -LiteralPath $fpScript)) {
+    Add-Result 'FAIL' '首屏外链样式表非阻塞' 'scripts\check-first-paint.mjs 缺失'
+} else {
+    $fpOut = & node $fpScript 2>&1
+    $fpExit = $LASTEXITCODE
+    $fpText = ($fpOut | Out-String)
+    $fpLines = @($fpText -split "`r?`n" | Where-Object { $_.Trim() -ne '' })
+    if ($fpExit -eq 0) {
+        $fpSummary = @($fpLines | Where-Object { $_ -match '外链样式表' } | Select-Object -First 1)
+        Add-Result 'PASS' '首屏外链样式表非阻塞' ($fpSummary -join '')
+    } else {
+        Add-Result 'FAIL' '首屏外链样式表非阻塞' (($fpLines | Select-Object -First 4) -join ' | ')
     }
 }
 

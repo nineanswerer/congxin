@@ -96,6 +96,61 @@ export function findRepoRoot() {
 const STYLE_LINK_RE = /<link\b[^>]*\brel=["']stylesheet["'][^>]*>/gi;
 const HREF_RE = /\bhref=["']([^"']+)["']/i;
 
+/** 任意 `<link>` 标签 —— 用来找外链样式表。 */
+const LINK_TAG_RE = /<link\b[^>]*>/gi;
+const REL_STYLESHEET_RE = /\brel=["']stylesheet["']/i;
+const EXTERNAL_HREF_RE = /\bhref=["']((?:https?:)?\/\/[^"']+)["']/i;
+
+/**
+ * 把**外链样式表**改成非阻塞加载（D86）。
+ *
+ * ⚠️ **为什么必须改**：首屏有一张 Google Fonts 的 `<link rel="stylesheet">`。
+ *    样式表在 `<head>` 里是**渲染阻塞**的 —— 浏览器要等它下载完（成功或失败）
+ *    才画第一帧。
+ *
+ * **实测（2026-12-03，headless Chrome 走本机真实网络）**：
+ *    - 字体能连上（走代理）      → FCP 4220ms
+ *    - 字体被直接拒绝（快速失败） → load 1161ms
+ *    - **字体请求挂住 20 秒**     → **FCP 31260ms**，load 事件 60 秒都没触发
+ *      → 首屏白屏 31 秒
+ *
+ *    关键背景：开发机 Chrome 挂着本机代理（127.0.0.1:7897），所以 Google Fonts
+ *    在我们这儿是通的；**评委和试用者的大陆普通网络不通**，
+ *    TCP 连接会挂住而不是快速失败 → 撞的就是上面那个 31 秒白屏。
+ *    「打开像没做完」很可能就是这么来的。
+ *
+ * **改法**（业界标准写法，字体能用时仍然生效，不能用时也不阻塞）：
+ *    <link rel="stylesheet" href="...">
+ *      ↓
+ *    <link rel="stylesheet" href="..." media="print" onload="this.media='all'">
+ *
+ *    - `media="print"` → 不作用于屏幕 → **不阻塞首屏**
+ *    - `onload` → 真的下到了再把 media 切成 'all' → **字体照常生效**
+ *    - 永远下不到 → 字体不生效，页面用系统字体兜底，**其余一切正常**
+ *
+ * ⚠️ 只改**响应**，web/index.html 源文件一个字没动（队友的文件，我们不碰）。
+ * ⚠️ 只处理**外链**（http/https/协议相对）；同源样式表照旧由内联逻辑处理。
+ */
+export function deferExternalStylesheets(html) {
+  const deferred = [];
+  const out = html.replace(LINK_TAG_RE, (tag) => {
+    if (!REL_STYLESHEET_RE.test(tag)) return tag;
+    // 已经有 media 的不动（语义是作者自己定的）
+    if (/\bmedia\s*=/i.test(tag)) return tag;
+    // 已经有 onload 的不动
+    if (/\bonload\s*=/i.test(tag)) return tag;
+    // 只有外链才处理：同源 / 根路径 / data: 的交给内联逻辑
+    const m = EXTERNAL_HREF_RE.exec(tag);
+    if (!m) return tag;
+
+    deferred.push(m[1]);
+    // 去掉结尾的 /> 或 >，再把两个属性接回去
+    const inner = tag.replace(/\s*\/?>$/, '').trimEnd();
+    return `${inner} media="print" onload="this.media='all'">`;
+  });
+  return { html: out, deferred };
+}
+
 /**
  * 改写 CSS 里的**相对 url()** —— 内联之后基准从「CSS 文件所在目录」变成了
  * 「HTML 所在目录」，不改就会 404。
@@ -165,10 +220,11 @@ export function inlineStylesheets(html, webDir) {
 }
 
 /**
- * 组装最终下发的 index.html：内联 CSS → 标记 script → 注入守护脚本 → 注入 module 重试 helper。
+ * 组装最终下发的 index.html：外链样式表改非阻塞 → 内联 CSS → 标记 script → 注入守护脚本 → 注入 module 重试 helper。
  */
 export function buildIndexHtml(html, webDir) {
-  const { html: styled, inlined, skipped } = inlineStylesheets(html, webDir);
+  const { html: deferredHtml, deferred } = deferExternalStylesheets(html);
+  const { html: styled, inlined, skipped } = inlineStylesheets(deferredHtml, webDir);
   const guarded = markGuardedScripts(styled);
   const withGuard = guarded.includes('</body>')
     ? guarded.replace('</body>', `<script>${ASSET_GUARD_SCRIPT}</script>\n</body>`)
@@ -179,7 +235,7 @@ export function buildIndexHtml(html, webDir) {
   const withHelper = withGuard.includes('</head>')
     ? withGuard.replace('</head>', `<script>${MODULE_IMP_HELPER}</script>\n</head>`)
     : `<script>${MODULE_IMP_HELPER}</script>\n${withGuard}`;
-  return { html: withHelper, inlined, skipped };
+  return { html: withHelper, inlined, skipped, deferred };
 }
 
 /**
