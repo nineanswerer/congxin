@@ -3754,3 +3754,67 @@ PNG 帧会被 MJPEG 解码器报错**静默丢弃**（ffmpeg 不报错，只丢�
 - 本次**没有**重出交付包（D63：交付包只在用户点名时产出）、**没有**上传、**没有**动线上任何东西。
 - 顺带发现但**没动**：`web/index.html` 里那两个 `preconnect`（fonts.googleapis.com / fonts.gstatic.com）
   不阻塞渲染，保留。
+
+---
+
+## D87 · 交付包重出（带 D86 首屏修复）：92 条目 / 3,465,235 字节 / SHA-256 `24277e17…`（2026-12-03）
+
+### 一、为什么要重出
+
+用户 2026-12-03 10:3x 在「这一版交付包带什么」里拍板：**只带首屏修复**（**不带**「问它」预置真实答案）。
+D86 改的是 `server/src/lib/web-static.js` —— **运行时代码** → 线上必须**重出交付包 + 用户手动上传**才生效。
+
+### 二、怎么出的（官方 helper 1.2.2，与 D82 同版）
+
+- **先查 helper 版本**：`check_skill_update.py` → `local 1.2.2 / remote 1.2.2 / status current` → **无需更新**。
+- **出副本**：`node scripts/make-delivery.js --secret --out %TEMP%\congxin-d86\congxin`
+  → 复制 82 个运行期文件、`config.js` 改写 **6 处**、`web-static.js` 改写 **1 处**、
+  `_tmp/backend-html-pages.json` = **2 个页面**、**自检通过**（无非受管环境变量、无写盘调用）。
+
+| 步 | 命令 | 结果 |
+| --- | --- | --- |
+| 1 | `npm ci`（副本内） | **68 个包**，exit 0 |
+| 2 | `node scripts/build-check.js <副本>` | **PASS 11 / WARN 1 / FAIL 0**（WARN = 根 package.json 没有 build 脚本，官方走「无构建」通道） |
+| 3 | `inspect_node_project.py` | `_tmp/deploy-plan.json`，exit 0 |
+| 4 | `validate_deploy_output.py --plan-only` | 「plan validation passed」，exit 0 |
+| 5 | `write_backend_runtime.py` | `scf_bootstrap` |
+| 6 | `write_deploy_descriptors.py` | `backend.deploy.json` + `cloudbaserc.json` + `_tmp/materialize-event-tracking-ticket.cjs` |
+| 7 | `validate_deploy_output.py <副本>` | **「deployment input validation passed」**，exit 0 |
+| 8 | `settle_agent.py` | `_tmp/settle.agent.json`（`minimax-code` / `MiniMax Code` / `unknown` / `desktop`） |
+| 9 | `create_project_archive.py` | `congxin.zip`，**92 条目**，补执行位**之前** SHA `6c87338e…` |
+| 10 | `scripts/fix-zip-exec-bit.py` | `scf_bootstrap` 0644 → **0755**；复检 **CRC + 成员清单 + 逐成员内容哈希 + 权限位 + create_system 全过** |
+
+### 三、最终指纹
+
+| 项 | 值 |
+| --- | --- |
+| 文件 | `%TEMP%\congxin-d86\congxin\congxin.zip`（桌面副本 `C:\Users\steam\Desktop\congxin.zip`） |
+| 大小 / 条目 | **3,465,235 字节 / 92**（顶层前缀 `congxin/`） |
+| SHA-256（**对外只认这个**） | `24277e17e54bdbbf5ed111fccc316a34f07b868be7adb8f8458b30e07d232010` |
+
+### 四、包内容核验（**12 项全过**，`.ctx/verify-pkg-d86.ps1`）
+
+- **禁带文件全部为 0**：`.env` / `node_modules` / `.git` / `docs/` / `.ctx/` / 私钥；
+- **关键文件全在**：`secrets/access_secret`（41 字节，部署专用密钥）、`scf_bootstrap`、
+  `server/src/config.js`、`server/src/lib/web-static.js`、`web/index.html`、
+  `_tmp/{seo.intent,deploy.remediation,backend-html-pages,settle.agent}.json`、`cloudbaserc.json`；
+- **D86 修复在包内**：包内 `web-static.js` 含 `deferExternalStylesheets`，
+  实际写法原文 `media="print" onload="this.media='all'"`；
+- **D82 口径没被带坏**：包内 `config.js` 的 `adviceBudgetMs` = **2_000**（不是仓库版的 60_000）；
+- **采集文件一致**：包内 `_tmp/seo.intent.json` / `_tmp/deploy.remediation.json` 与项目文件逐字一致；
+- **包内代码 vs 仓库现码**：`server/src/lib/web-static.js` **只差 1 行** ——
+  `make-delivery.js` 把 `STATIC_MAX_AGE_SEC` 写成字面量 300（官方只放行 `PORT`/`HOST`），其余逐字节相同。
+
+### 五、为什么出到**新目录**（别踩这个坑）
+
+- `make-delivery.js` 只删「**自己能证明是它造的**」目录（目录里有标记文件或 `scf_bootstrap` 才认）。
+  出到 `%TEMP%\congxin-d86\congxin` → **D82 那一版原地保留**，两份可以对比。
+- ⚠️ **ZIP 顶层前缀 = 项目目录名** → 官方归档器拿项目目录名当唯一根前缀，
+  所以**交付目录必须叫 `congxin`**（出到 `congxin-1203` 就会变成 `congxin-1203/` 前缀了）。
+
+### 六、还没做的（不藏）
+
+- **线上还没换**：这一版要**用户手动上传**（AI Works 上传侧 `ApplyUpload` 仍 401 → 用户在自己 Chrome/Edge 传）。
+  在那之前线上跑的还是 D82 那一版（`a42e9960…`）→ **31 秒白屏风险依然存在**。
+- **「问它」线上仍 504**：按用户 11-30 拍板 (c) 接受现状（D82 口径）；本轮用户也确认**这一版不带 C**。
+- **没做 C**（预置真实答案）：用户 12-03 拍板「只带首屏修复」。

@@ -510,6 +510,25 @@ Access Secret 已配置（`zhihu-cli auth set` 因其自带校验环节报 `AUTH
   - ⚠️ **线上还没生效**：改的是 `server/` → 必须**重出交付包 + 用户手动上传**；在此之前线上仍是 31 秒白屏风险。
     本次**没有**重出交付包（D63）、**没有**上传。
 
+- ✅ **【D87】交付包已重出（带 D86 首屏修复）—— 等用户手动上传，线上还没换**：
+  - **用户拍板**：12-03 10:3x 选「**只带首屏修复**」（**不带**「问它」预置真实答案 → C 方案本轮不做）。
+  - **官方链全绿**（helper 1.2.2，与 D82 同版；`check_skill_update.py` → local 1.2.2 / remote 1.2.2 → current）：
+    `npm ci` 68 包 → `build-check` **PASS 11 / WARN 1 / FAIL 0** → `inspect` → `plan-only 校验 passed` →
+    `write_backend_runtime` → `write_deploy_descriptors` → **`validate_deploy_output`「deployment input validation passed」exit 0** →
+    `settle_agent` → `create_project_archive`（92 条目）→ `fix-zip-exec-bit`（`scf_bootstrap` 0644→0755，复检全过）。
+  - **最终指纹**：**3,465,235 字节 / 92 条目 / SHA-256 `24277e17e54bdbbf5ed111fccc316a34f07b868be7adb8f8458b30e07d232010`**
+    （文件 `%TEMP%\congxin-d86\congxin\congxin.zip`，**桌面副本 `C:\Users\steam\Desktop\congxin.zip`** 已就位）。
+    ⚠️ 官方归档器打印的那个 `6c87338e…` 是**补执行位之前**的，**对外只认上面这个**。
+  - **包内容核验 12 项全过**（`.ctx/verify-pkg-d86.ps1`）：禁带文件（`.env` / `node_modules` / `.git` / `docs/` / `.ctx/` / 私钥）**全为 0**；
+    `secrets/access_secret`（41 字节）在包内；**D86 修复在包内**（实际写法 `media="print" onload="this.media='all'"`）；
+    **D82 口径没被带坏**（`adviceBudgetMs` = 2_000，不是 60_000）；采集文件与项目文件逐字一致；
+    包内 `web-static.js` 与仓库现码**只差 1 行**（`make-delivery.js` 把 `STATIC_MAX_AGE_SEC` 写成字面量 300）。
+  - **出到新目录**（`%TEMP%\congxin-d86\congxin`）是为了**保留 D82 那一版**好对比；
+    ⚠️ **交付目录必须叫 `congxin`** —— 官方归档器拿项目目录名当 ZIP 的唯一根前缀。
+  - ⚠️ **线上还没换**：现在跑的还是 D82 那一版（`a42e9960…`）→ **31 秒白屏风险依然存在**。
+    上传由**用户手动做**（AI Works 上传侧 `ApplyUpload` 仍 401），步骤见 `docs/提报清单.md` §二。
+  - **「问它」线上仍 504**：按 11-30 拍板 (c) 接受现状（D82 口径，本轮不改）。
+
 ## 八、记录纪律
 
 - 每次实质开发后更新本文件的"已完成"与"阻塞项"。
