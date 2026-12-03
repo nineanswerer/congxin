@@ -459,6 +459,23 @@ Access Secret 已配置（`zhihu-cli auth set` 因其自带校验环节报 `AUTH
   **知识库 500/500 一条没动**（→「加大模型」若要做，今天额度是满的）；
   ④ **线上数据链路是活的**：`GET /api/behavior/favorites` → HTTP 200 / **9 条真实收藏**。
   ⚠️ **据此把「正式域名配额护栏」的紧急度降级**：直答还剩 98 次，评委几十次点击烧不穿 → 从「必须」降为「建议」。
+- ✅ **部署一致性核验（12-03 10:0x）：线上跑的就是最新包，与仓库现码逐字节对齐** —— 四段证据：
+  ① **包指纹**：桌面 `congxin.zip` 与 `%TEMP%\congxin\congxin.zip` 两份都是 **SHA-256 `a42e9960a111a9d485c6a84241d27f9cf2ffa2de0e3db3bbdd46cc81c138afae` / 3,463,920 字节 / 92 条目** = D82 记录值；
+  ② **包内 vs 仓库**（`.ctx/compare-deploy.mjs`）：92 个条目里 **75 个逐字节相同**，10 个不同**全部可解释** ——
+     `web/index.html` 与 `web/3d/index.html` 各多 1 行 = **官方 helper 注入的 event-tracking bridge**，
+     扣掉那一行后**与仓库逐字节相同**（`.ctx/verify-deploy-exact.mjs` 实测为 true）；
+     `server/src/config.js` = `make-delivery.js` 的 **6 处故意改写**（项目根定位 / 密钥只从文件读 / OAuth 字面量 /
+     Cookie Secure 写死 / **`adviceBudgetMs` 60_000→2_000** / 缺凭据文案）、`server/src/lib/web-static.js` = 1 处（缓存写死 300 秒）、
+     两个 `package.json` = 交付版剥掉 dev 脚本、`README.md` = 包内是 11-30 的旧版（**不参与运行**）、`_tmp/*` = 官方工具产物；
+  ③ **仓库运行时最后一次改动 = `d821a03`（11-30 13:34，D82）**，12-02 之后的 4 次提交**全是文档**（视频文件 / README / 提报清单 / status·decisions·handoffs），
+     **没有一次碰过 `server/` `web/` `contracts/` `scripts/` `assets/`**；
+  ④ **线上实测**：`POST /api/advice` → **HTTP 504 + `ZHIHU_TIMEOUT` + 中文 `user_hint` + `retry_after_ms: 3000`**（D82 生效）；
+     线上 HTML 含平台 bridge 注入、**12 张同源 CSS 内联**、asset-guard、module 重试 helper，**无旧哑按钮** `btn-tension` / `btn-terrain`。
+  📌 **一个要记住的点**：**域名不托管仓库文档** —— `/docs/`、`/README.md`、`/docs/demo/congxin-demo.mp4` 在正式域名上**全是 404**
+  （静态只挂 `/web/` 与 `/assets/`）→ **视频与 README 走 GitHub 仓库，改了它们不需要重新部署**；
+  反过来，**任何改到 `server/` `web/` `contracts/` `scripts/` `assets/` 的东西都必须重出交付包 + 用户手动上传**（AI 侧上传 401，见 D70）。
+  🧰 **核验脚本留在 `.ctx/`（不入库）**：`probe-secret.mjs`（密钥探针）、`compare-deploy.mjs`（包 vs 仓库）、
+  `verify-deploy-exact.mjs`（扣掉平台注入行后的精确比对）—— 下次问「线上是不是最新」直接跑这三个。
 
 ## 八、记录纪律
 
