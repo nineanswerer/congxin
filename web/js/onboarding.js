@@ -69,34 +69,28 @@ function escapeText(s) {
  */
 const STEPS = [
   {
-    id: 'meet',
-    title: '它叫刘看山，住在页面角落里',
-    body: '点一下就能叫出来。它不替你做决定，只把你真读过的那些摊给你看。',
-    target: '#ch-pet',
-  },
-  {
     id: 'feed',
-    title: '把你的知乎收藏交给它',
-    body: '它只读真实收藏。嚼出来的卡片每张都能点回知乎原文 —— 没有出处的东西它不给。',
-    target: '#btn-feed',
+    title: '取一份报',
+    body: '你的收藏，印成今日头版',
+    target: '#btn-feed-workbench',
     done: (p) => p.cards > 0,
-    hint: (p) => (p.cards > 0 ? '卡片已经出来了' : '正在去知乎取你的收藏…'),
+    hint: (p) => (p.cards > 0 ? '已出报' : '排印中…'),
   },
   {
     id: 'tab',
-    title: '「问它」在这一栏',
-    body: '点「问它 · 找答案」。下一步就在这一栏里。',
+    title: '问它',
+    body: '在这一栏',
     target: '#tabs button[data-tab="mirror"]',
     done: (p) => p.tab,
   },
   {
     id: 'ask',
-    title: '说一件你正遇到的事',
-    body: '它去知乎上找**遇到同样问题的人**怎么处理的，判断适不适合你，再给你一个能照着做的方案。方案里的每一条都能点回知乎原回答。',
+    title: '问它',
+    body: '它去知乎找答案',
     target: '#ask-input',
     ensure: 'mirror',
     done: (p) => p.advice,
-    hint: (p) => (p.asked > 0 && !p.advice ? '这次没对上出处，它正在说实话…' : '正在知乎上找相似的人…'),
+    hint: (p) => (p.asked > 0 && !p.advice ? '未对上出处' : '查找中…'),
   },
 ];
 

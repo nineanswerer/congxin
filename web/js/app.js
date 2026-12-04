@@ -27,14 +27,14 @@
 
 import {
   apiGet, getTone, getFavorites, getContents, getCards, getAdvice,
-  getProfile, getQuota, ApiFail,
+  getProfile, getQuota, getAuthStatus, setAccessSecret, setOAuthConfig,
+  getAccountMe, registerAccount, loginAccount, logoutAccount, ApiFail,
 } from './api.js';
 import { Pet, escapeHtml } from './pet.js';
 import { recordDailyRead, trailDays } from './mountain-trail.js';
 import { PetCompanion } from './pet-companion.js';
 import { initOutro, showOutro } from './outro.js';
 import { renderDaily } from './daily.js';
-import { initOnboarding } from './onboarding.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -54,8 +54,19 @@ const state = {
 
 let pet = null;
 let companion = null;
-let guide = null;          // 首次上手引导（web/js/onboarding.js）
 let demoMode = false;      // ?demo=1 —— 演练模式不弹引导、不弹完成卡
+
+// 「问它」已归位到 3D 立镜：读回镜子里问通的记录，让新手引导/计数跨页不断线。
+try {
+  const mirrorAsked = JSON.parse(localStorage.getItem('congxin-mirror-asked') || '{}');
+  if (Number(mirrorAsked.count) > 0) {
+    state.adviceCount = Number(mirrorAsked.count);
+    if (mirrorAsked.hasAdvice) {
+      // 只给引导/计数一个「拿到过方案」的真信号；出处数来自镜子那次真实结果。
+      state.advice = { empty: false, sources: Array.isArray(mirrorAsked.sources) ? mirrorAsked.sources : [] };
+    }
+  }
+} catch (e) { /* localStorage 不可用就当没问过 */ }
 
 // ---------------------------------------------------------------- 小工具
 
@@ -98,10 +109,7 @@ function showFail(err, where) {
  *    否则桌宠看起来像个在念日志的控件。操作标签留在面板提示里。
  */
 function petSayFail(err, where) {
-  const hint = err instanceof ApiFail ? err.hint : '出了点问题，稍后再试一次。';
   const code = err instanceof ApiFail ? err.code : 'UNKNOWN';
-  pet.setState('error');
-  pet.sayText(escapeHtml(hint));
   console.warn(`[从心] ${where} 失败：${code}`);
 }
 
@@ -258,6 +266,23 @@ function renderToneSwitch() {
   }
 }
 
+/**
+ * 顶栏胶囊：本站账号登录时优先显示「你好，昵称」，知乎身份写进详情。
+ * 在 loadProfile 之后调用，覆盖其「还没接知乎登录」默认文案（本站账号与知乎是两个独立身份）。
+ */
+async function applyAccountPill() {
+  try {
+    const me = await getAccountMe();
+    if (!me?.logged_in) return;
+    const txt = $('#profile-text');
+    const detail = $('#detail-identity');
+    const name = me.user?.nickname || me.user?.username || '';
+    if (txt) txt.textContent = `你好，${name}`;
+    if (detail) detail.textContent = `本站账号：${name}（知乎身份另见下方状态）`;
+    $('#pill-profile')?.classList.add('on');
+  } catch { /* 账号状态读不到就算了，不影响知乎状态展示 */ }
+}
+
 async function loadProfile() {
   const pill = $('#pill-profile');
   const txt = $('#profile-text');
@@ -265,12 +290,11 @@ async function loadProfile() {
   try {
     const p = await getProfile();
     if (p.mode === 'developer_account') {
-      // ⚠️ 2026-11-23 22:3x（拟真审计）：顶栏原来写「开发期自读（还没接知乎登录）」——
-      //    那是一句**开发说明**，挂在产品顶栏上像调试面板。
-      //    现在顶栏只留一句短状态（7 个字，本身就说得清，不用点开也知道），
-      //    完整说明收进可展开的详情里。
-      txt.textContent = '还没接知乎登录';
-      if (detail) detail.textContent = '还没接知乎登录。现在读的是你自己的账号（开发期自读模式）。';
+      // ⚠️ 2026-12-02：顶栏胶囊本身就是登录入口（点开「接入知乎 / 从心账号」浮窗）。
+      //    文案必须是可点的动作，不能是「还没接知乎登录」这种像「功能不可用」的说明，
+      //    否则用户会以为登录入口没了。完整状态说明收进展开的详情里。
+      txt.textContent = '登录 / 接入账号';
+      if (detail) detail.textContent = '还没接知乎登录。点这里登录知乎、填入 Access Secret，或注册本站账号。';
       pill.classList.remove('on');
     } else {
       txt.textContent = p.fullname ? `已登录 · ${p.fullname}` : '已登录';
@@ -321,28 +345,271 @@ async function loadQuota() {
 }
 
 /**
- * 顶栏详情：点那颗胶囊展开身份与今日额度，点外面 / Esc 收起。
- * 2026-11-23 22:3x（拟真审计）新增。
+ * 顶栏状态胶囊 → 打开「接入知乎」浮窗：登录账号 / 填入 Access Secret。
+ * 2026-12-01 新增。密钥只走后端，浮窗只显示配置状态，绝不回显明文或掩码。
  */
-function initNavDetail() {
+function initAuthModal() {
   const btn = $('#pill-profile');
-  const panel = $('#nav-detail');
-  if (!btn || !panel) return;
-  const setOpen = (open) => {
-    panel.hidden = !open;
-    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  const modal = $('#auth-modal');
+  if (!btn || !modal) return;
+
+  const errEl = $('#auth-modal-err');
+  const loginState = $('#auth-login-state');
+  const secretState = $('#auth-secret-state');
+  const loginBtn = $('#auth-login-btn');
+  const configToggle = $('#auth-config-toggle');
+  const configForm = $('#auth-config-form');
+  const appIdInput = $('#auth-app-id');
+  const appKeyInput = $('#auth-app-key');
+  const redirectInput = $('#auth-redirect-uri');
+  const secretInput = $('#auth-secret-input');
+  const secretForm = $('#auth-secret-form');
+
+  // 本站账号元素
+  const accountState = $('#account-state');
+  const accountLogged = $('#account-logged');
+  const accountForms = $('#account-forms');
+  const accountNickname = $('#account-nickname');
+  const accountLogoutBtn = $('#account-logout-btn');
+  const accountLoginForm = $('#account-login-form');
+  const accountRegisterForm = $('#account-register-form');
+
+  const setErr = (msg) => {
+    if (!errEl) return;
+    errEl.textContent = msg || '';
+    errEl.hidden = !msg;
   };
-  btn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    setOpen(panel.hidden);
-  });
-  document.addEventListener('click', (e) => {
-    if (!panel.hidden && !panel.contains(e.target)) setOpen(false);
-  });
+  const chip = (el, text, kind) => {
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'auth-chip' + (kind ? ' auth-chip--' + kind : '');
+  };
+
+  /** 按本站账号状态刷新浮窗 00 板块 + 顶栏胶囊 + 首屏登录入口。 */
+  const paintAccount = (me) => {
+    const logged = Boolean(me && me.logged_in);
+    const name = me?.user?.nickname || me?.user?.username || '';
+    if (logged) {
+      chip(accountState, '已登录', 'ok');
+      if (accountNickname) accountNickname.textContent = name;
+      if (accountLogged) accountLogged.hidden = false;
+      if (accountForms) accountForms.hidden = true;
+      // 顶栏优先显示本站昵称，知乎身份作为详情补充（loadProfile 仍会写 detail）
+      const txt = $('#profile-text');
+      if (txt) txt.textContent = `你好，${name}`;
+      const pill = $('#pill-profile');
+      pill?.classList.add('on');
+    } else {
+      chip(accountState, '未登录', 'off');
+      if (accountLogged) accountLogged.hidden = true;
+      if (accountForms) accountForms.hidden = false;
+    }
+    // 首屏登录入口跟着账号状态走：未登录明确写「登录 / 注册」，已登录显示昵称。
+    const entryText = $('#btn-login-text');
+    if (entryText) entryText.textContent = logged ? `账号 · ${name}` : '登录 / 注册';
+    const note = $('#account-note');
+    if (note && me?.memory_only) note.textContent = '当前部署不持久保存账号，重启服务后需重新注册。';
+  };
+
+  const close = () => { modal.hidden = true; setErr(''); };
+  const open = async () => {
+    modal.hidden = false;
+    setErr('');
+    chip(loginState, '检查中…');
+    chip(secretState, '检查中…');
+    chip(accountState, '检查中…');
+    // 本站账号状态（独立于知乎登录，失败不影响下面知乎状态读取）
+    try {
+      const me = await getAccountMe();
+      paintAccount(me);
+    } catch { chip(accountState, '?', 'off'); }
+    try {
+      const st = await getAuthStatus();
+      // 登录：凭证到位就直接开放；没到位则引导去配置，不再是一堵死墙
+      if (st.oauth_configured) {
+        chip(loginState, st.logged_in ? '已登录' : '可登录', st.logged_in ? 'ok' : 'idle');
+        if (loginBtn) {
+          loginBtn.dataset.mode = 'login';
+          loginBtn.disabled = false;
+          loginBtn.textContent = st.logged_in ? '重新登录知乎' : '去登录知乎';
+        }
+      } else {
+        const missing = [];
+        if (st.oauth && st.oauth.app_id_set === false) missing.push('App ID');
+        if (st.oauth && st.oauth.app_key_set === false) missing.push('App Key');
+        chip(loginState, '待配置', 'off');
+        if (loginBtn) {
+          loginBtn.dataset.mode = 'config';
+          loginBtn.disabled = false;   // 仍可点：点了展开配置区，而不是跳到错误页
+          loginBtn.textContent = '配置登录凭证';
+        }
+        if (missing.length && configForm?.hidden) {
+          // 首次打开且确缺凭证时，把配置框标注出来（不自动展开，避免打扰已登录用户）
+          if (configToggle) configToggle.textContent = `还差 ${missing.join(' / ')}？点此配置 ▾`;
+        }
+      }
+      // 密钥：只回布尔，绝不回显值
+      chip(secretState, st.secret_configured ? '已配置' : '未配置', st.secret_configured ? 'ok' : 'off');
+    } catch (e) {
+      const hint = e instanceof ApiFail ? e.hint : '状态没读到，稍后再试。';
+      chip(loginState, '?', 'off'); chip(secretState, '?', 'off');
+      setErr(hint);
+    }
+  };
+
+  btn.addEventListener('click', (e) => { e.stopPropagation(); open(); });
+  // 首屏常驻登录入口（窄屏时顶栏胶囊被 kit 隐藏，这枚按钮保证任何屏宽都能进浮窗）
+  $('#btn-login-entry')?.addEventListener('click', (e) => { e.stopPropagation(); open(); });
+  modal.querySelectorAll('[data-auth-close]').forEach((el) => el.addEventListener('click', close));
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !panel.hidden) {
-      setOpen(false);
-      btn.focus();
+    if (e.key === 'Escape' && !modal.hidden) close();
+  });
+
+  // 配置区展开/收起
+  const setConfigOpen = (openIt) => {
+    if (!configForm || !configToggle) return;
+    configForm.hidden = !openIt;
+    configToggle.setAttribute('aria-expanded', openIt ? 'true' : 'false');
+    configToggle.textContent = openIt
+      ? '收起凭证配置 ▴'
+      : '凭证还没发放？点此配置 App ID / App Key ▾';
+    if (openIt) appIdInput?.focus();
+  };
+  if (configToggle) configToggle.addEventListener('click', () => setConfigOpen(configForm?.hidden));
+
+  // 登录按钮：凭证到位→整页跳转 OAuth（fetch 会被 CORS 拦）；没到位→展开配置区
+  if (loginBtn) loginBtn.addEventListener('click', () => {
+    if (loginBtn.dataset.mode === 'config') { setConfigOpen(true); return; }
+    if (loginBtn.disabled) return;
+    location.assign('/api/auth/login');
+  });
+
+  // 保存 OAuth 凭证：只 POST 明文，成功后登录按钮立即开放；不回显、不落 localStorage
+  if (configForm) configForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const appId = appIdInput ? appIdInput.value.trim() : '';
+    const appKey = appKeyInput ? appKeyInput.value.trim() : '';
+    const redirectUri = redirectInput ? redirectInput.value.trim() : '';
+    if (!appId || !appKey) { setErr('请填入 App ID 和 App Key 再保存。'); return; }
+    setErr('');
+    const saveBtn = $('#auth-config-save');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中…'; }
+    try {
+      const res = await setOAuthConfig(appId, appKey, redirectUri);
+      if (appKeyInput) appKeyInput.value = '';   // 凭证不留在页面上
+      if (res.configured) {
+        chip(loginState, '可登录', 'idle');
+        if (loginBtn) {
+          loginBtn.dataset.mode = 'login';
+          loginBtn.disabled = false;
+          loginBtn.textContent = '去登录知乎';
+        }
+        setConfigOpen(false);
+        toast(res.notice || '登录已开放。');
+      } else {
+        setErr(res.notice || '凭证还不全，请检查后再试。');
+      }
+    } catch (err) {
+      setErr(err instanceof ApiFail ? err.hint : '没能保存凭证，稍后再试。');
+    } finally {
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '保存并开放登录'; }
+    }
+  });
+
+  // 提交密钥：只 POST 明文，成功后立刻把状态改成「已配置」，输入框清空，不落 localStorage
+  if (secretForm) secretForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const val = secretInput ? secretInput.value.trim() : '';
+    if (!val) { setErr('请先填入 Access Secret 再提交。'); return; }
+    setErr('');
+    const submitBtn = secretForm.querySelector('button[type=submit]');
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = '接入中…'; }
+    try {
+      const res = await setAccessSecret(val);
+      if (secretInput) secretInput.value = '';
+      chip(secretState, res.configured ? '已配置' : '未配置', res.configured ? 'ok' : 'off');
+      toast(res.notice || '知乎密钥已接入。');
+      // 密钥换了，身份/额度/卡片可能变，重新读一遍顶栏
+      loadProfile?.(); loadQuota?.();
+    } catch (err) {
+      setErr(err instanceof ApiFail ? err.hint : '没能接入，稍后再试。');
+    } finally {
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = '接入'; }
+    }
+  });
+
+  // ---- 本站账号：登录 / 注册 tab 切换 ----
+  const setAcctTab = (which) => {
+    document.querySelectorAll('[data-acct-tab]').forEach((t) => {
+      const on = t.dataset.acctTab === which;
+      t.classList.toggle('is-on', on);
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    if (accountLoginForm) accountLoginForm.hidden = which !== 'login';
+    if (accountRegisterForm) accountRegisterForm.hidden = which !== 'register';
+    setErr('');
+  };
+  document.querySelectorAll('[data-acct-tab]').forEach((t) => {
+    t.addEventListener('click', () => setAcctTab(t.dataset.acctTab));
+  });
+
+  /** 提交账号表单（登录或注册）。 */
+  const submitAccount = async (form, kind) => {
+    const idOf = (sel) => { const el = $(sel); return el ? el.value.trim() : ''; };
+    let res;
+    if (kind === 'login') {
+      const username = idOf('#acct-login-user');
+      const password = idOf('#acct-login-pass');
+      if (!username || !password) { setErr('请填用户名和密码。'); return; }
+      res = await loginAccount(username, password);
+    } else {
+      const username = idOf('#acct-reg-user');
+      const nickname = idOf('#acct-reg-nick');
+      const password = idOf('#acct-reg-pass');
+      if (!username || !password) { setErr('请填用户名和密码。'); return; }
+      res = await registerAccount(username, password, nickname);
+    }
+    form.querySelectorAll('input').forEach((i) => { i.value = ''; });
+    paintAccount({ logged_in: true, user: res.user });
+    toast(res.notice || (kind === 'login' ? '登录成功。' : '注册成功，已登录。'));
+    // 账号变了，刷新一下顶栏与本机数据展示（知乎身份仍由 loadProfile 管理）
+    loadQuota?.();
+  };
+
+  const bindAcctForm = (form, kind) => {
+    if (!form) return;
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      setErr('');
+      const btn = form.querySelector('button[type=submit]');
+      if (btn) { btn.disabled = true; btn.textContent = '请稍候…'; }
+      try { await submitAccount(form, kind); }
+      catch (err) {
+        let hint = err instanceof ApiFail ? err.hint : '没能完成，稍后再试。';
+        // 登录失败最常见的原因：这个用户名还没注册过。给一条明确出口，
+        // 别只丢一句「名字或密码不对」让人以为登录坏了。
+        if (kind === 'login') hint += ' 如果还没有账号，点下面的「注册一个」。';
+        setErr(hint);
+      }
+      finally { if (btn) { btn.disabled = false; btn.textContent = kind === 'login' ? '登录' : '注册并登录'; } }
+    });
+  };
+  bindAcctForm(accountLoginForm, 'login');
+  bindAcctForm(accountRegisterForm, 'register');
+
+  if (accountLogoutBtn) accountLogoutBtn.addEventListener('click', async () => {
+    setErr('');
+    try {
+      await logoutAccount();
+      paintAccount({ logged_in: false, user: null });
+      // 登出后回到登录 tab：否则会停在注册表单，用户填名字密码点成「注册」而再次失败。
+      setAcctTab('login');
+      const txt = $('#profile-text');
+      if (txt) txt.textContent = '登录 / 接入账号';
+      $('#pill-profile')?.classList.remove('on');
+      toast('已退出本站账号。');
+    } catch (err) {
+      setErr(err instanceof ApiFail ? err.hint : '退出失败，稍后再试。');
     }
   });
 }
@@ -370,7 +637,7 @@ function quoteHtml(text) {
  * 也别让「点开是登录框」变成一个说不清的演示事故。
  */
 const ZHIHU_LOGIN_HINT =
-  '<div class="zhint">知乎未登录会弹登录框，关掉就能看正文 —— 上面那条链接和摘要都来自知乎原页。</div>';
+  '<div class="zhint">链接与摘要来自知乎原页</div>';
 
 function cardHtml(c) {
   const src = c.source ?? {};
@@ -378,11 +645,11 @@ function cardHtml(c) {
   const link = src.answer_url || src.question_url || src.url;
   const srcLine = hasSource
     ? `<a class="src" href="${escapeHtml(link)}" target="_blank" rel="noopener" title="${escapeHtml(link)}">
-         ${escapeHtml(src.kicker ?? '知乎原文')}
+         ${escapeHtml(src.kicker ?? '出处')}
          <span class="link">${escapeHtml(shortHost(link))}</span>
        </a>`
     : `<span class="src" style="color:var(--label-tertiary);background:transparent">
-         没有知乎出处（这条是你自己给的材料）
+         无出处
        </span>`;
 
   return `
@@ -406,20 +673,102 @@ function shortHost(u) {
   }
 }
 
+/** 今日日期，印在报头（本机日期，不编造）。 */
+function paperDate() {
+  const d = new Date();
+  const week = ['星期日','星期一','星期二','星期三','星期四','星期五','星期六'][d.getDay()];
+  return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日 · ${week}`;
+}
+
+/**
+ * 报纸：把真实收藏按党报头版版式排出来（代码排版，不是照片）。
+ * 版式取《重庆日报》一类党报的骨架：红毛体报名 + 拼音 + 日期框 + 通栏红线 +
+ * 粗黑通栏头条 + 竖排大标题 + 红标签 + 细线分栏宋体密排。
+ * 条目全部来自 state.cards，出处是唯一出口。
+ */
 function renderCards() {
   const box = $('#flow-cards');
-  if (!state.cards.length) {
-    box.innerHTML = emptyBox('还没嚼出卡片。先点「用我的收藏喂它」。');
+  if (!box) return;
+  const cards = state.cards;
+  const now = new Date();
+  const week = ['星期日','星期一','星期二','星期三','星期四','星期五','星期六'][now.getDay()];
+  const ymd = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日`;
+
+  const srcOf = (c) => c?.source?.answer_url || c?.source?.question_url || c?.source?.url || '';
+  const srcFoot = (c) => {
+    const link = srcOf(c);
+    if (!link) return '';
+    return `<a class="np-src" href="${escapeHtml(link)}" target="_blank" rel="noopener" title="${escapeHtml(link)}">${escapeHtml(shortHost(link))} ↗</a>`;
+  };
+
+  if (!cards.length) {
+    box.innerHTML = `<article class="newspaper">
+      <header class="np-head">
+        <div class="np-head__row">
+          <div class="np-head__brand"><h3 class="np-name">从心日报</h3><div class="np-pinyin">CONGXIN RIBAO</div></div>
+          <div class="np-datebox"><span>${ymd}</span><span>${week}</span><span>第 01 版</span></div>
+        </div>
+        <div class="np-metaline"><span>今日收藏 · 第 01 版</span><span>从心日报</span></div>
+      </header>
+      <div class="np-rule"></div>
+      <div class="np-empty">从心日报</div>
+    </article>`;
     return;
   }
-  box.innerHTML = `<div class="sec-title">
-      <b>它嚼出来的卡片</b>
-      <span class="tag">每张都能点回原文</span>
-      <span class="rule"></span>
-      <span>${state.cards.length} 张</span>
+
+  const lead = cards[0];
+  const rest = cards.slice(1);
+  // 竖排大标题：取一条短标题（4~10 字），单列竖排放得下，抽离正文避免重复。
+  let vIdx = rest.findIndex((c) => { const t = (c.title || ''); return t.length >= 4 && t.length <= 10; });
+  if (vIdx < 0) vIdx = rest.findIndex((c) => (c.title || '').length > 3);
+  const vertical = vIdx >= 0 ? rest.splice(vIdx, 1)[0] : null;
+  const vText = vertical ? (vertical.title || '').slice(0, 10) : '';
+  // 竖排肩题：再取一条短标题，配在竖题旁（党报竖题常带一条肩题）。
+  let sIdx = rest.findIndex((c) => { const t = (c.title || ''); return t.length >= 4 && t.length <= 12; });
+  const shoulder = sIdx >= 0 ? rest[sIdx] : null;
+  const sText = shoulder ? (shoulder.title || '').slice(0, 12) : '';
+
+  box.innerHTML = `<article class="newspaper">
+    <header class="np-head">
+      <div class="np-head__row">
+        <div class="np-head__brand">
+          <h3 class="np-name">从心日报</h3>
+          <div class="np-pinyin">CONGXIN RIBAO</div>
+        </div>
+        <div class="np-datebox">
+          <span>${ymd}</span><span>${week}</span><span>第 01 版</span>
+        </div>
+      </div>
+      <div class="np-metaline"><span>今日收藏 · 第 01 版</span><span>从心日报</span></div>
+    </header>
+    <div class="np-rule"></div>
+
+    <div class="np-top">
+      <div class="np-top__main">
+        <div class="np-kicker">${escapeHtml(lead.kicker || '今日要闻')}</div>
+        <h4 class="np-headline">${escapeHtml(lead.title || '')}</h4>
+        <div class="np-byline">${srcFoot(lead)}</div>
+        ${lead.summary ? `<p class="np-lead__p">${escapeHtml(lead.summary)}</p>` : ''}
+      </div>
+      ${vertical ? `<div class="np-vertical">
+        <h5>${escapeHtml(vText)}</h5>
+        ${sText && sText !== vText ? `<span class="np-vertical__sub">${escapeHtml(sText)}</span>` : ''}
+        ${srcFoot(vertical)}
+      </div>` : ''}
     </div>
-    <div class="cardlist" style="margin-top:12px">${state.cards.map(cardHtml).join('')}</div>
-    ${ZHIHU_LOGIN_HINT}`;
+
+    <div class="np-rule np-rule--thin"></div>
+    <div class="np-section">
+      <div class="np-section__head"><span class="np-redtag">要闻</span><span>今日收藏速览</span></div>
+      <div class="np-cols">
+        ${rest.map((c) => `<div class="np-item">
+          <h5>${escapeHtml(c.title || '')}</h5>
+          ${c.summary ? `<p>${escapeHtml(c.summary)}</p>` : ''}
+          ${srcFoot(c)}
+        </div>`).join('')}
+      </div>
+    </div>
+  </article>`;
 }
 
 /**
@@ -439,11 +788,11 @@ function renderViews() {
     return;
   }
   const items = state.viewpoints.map((c) => ({
-    kicker: '知乎 · 真实问题与回答',
-    title: c.source?.question_title ?? c.title ?? '（知乎上的一个真实问题）',
+    kicker: '知乎',
+    title: c.source?.question_title ?? c.title ?? '知乎问题',
     summary: c.content ?? c.source?.answer_summary ?? '',
-    meta: c.source?.answer_content_type === 'answer' ? '这条是知乎上的真实回答' : null,
-    source: { ...(c.source ?? {}), kicker: '知乎原回答' },
+    meta: null,
+    source: { ...(c.source ?? {}), kicker: '出处' },
   }));
 
   const sameQuestion = items.length > 1
@@ -454,7 +803,7 @@ function renderViews() {
     const pair = items.map((x, i) => cardHtml({ ...x, title: `回答 ${['①', '②', '③'][i] ?? i + 1}` })).join('');
     box.innerHTML = `
     <div class="sec-title" style="margin-top:6px">
-      <b>同一个问题的两条回答</b>
+      <b>两条回答</b>
       <span class="tag">同题 · 两条真实回答</span>
       <span class="rule"></span>
       <span>不是它编的，是知乎上有的</span>
@@ -475,7 +824,7 @@ function renderViews() {
       <b>知乎上的真实回答</b>
       <span class="tag">真实问题 · 真实回答</span>
       <span class="rule"></span>
-      <span>${items.length > 1 ? '不是同一个问题，算不上「两边」' : '这次只取到一条'}</span>
+      <span>${items.length > 1 ? '非同一问题' : '仅一条'}</span>
     </div>
     <div class="cardlist" style="margin-top:12px">${vs}</div>
     ${ZHIHU_LOGIN_HINT}`;
@@ -486,10 +835,10 @@ function renderList() {
   const all = [
     ...state.cards,
     ...state.viewpoints.map((c) => ({
-      kicker: '知乎 · 真实问题与回答',
+      kicker: '知乎',
       title: c.source?.question_title ?? c.title ?? '',
       summary: c.content ?? c.source?.answer_summary ?? '',
-      source: { ...(c.source ?? {}), kicker: '知乎原回答' },
+      source: { ...(c.source ?? {}), kicker: '出处' },
     })),
   ];
   if (!all.length) {
@@ -521,64 +870,48 @@ function renderMaterials() {
     return;
   }
   box.innerHTML = items.map((it, i) => `
-    <div class="mat" draggable="true" data-idx="${i}" title="拖到桌宠身上，它就开嚼">
+    <div class="mat" draggable="true" data-idx="${i}" title="喂它">
       <span class="ic"></span>
       <span class="t">${escapeHtml(it.title ?? '(无标题)')}</span>
       <span class="k">${escapeHtml(it.content_type ?? '')}</span>
     </div>`).join('');
 }
 
-/** 喂它：真实收藏 → 咀嚼 → 吐出**知乎真卡片**（问题 + 真实回答 + 原回答链接）。 */
+/** 取报：真实收藏 → 报纸。 */
 async function feed() {
-  const btn = $('#btn-feed');
-  btn.disabled = true;
+  // 首屏按钮 / 工作台取报按钮任一触发都行
+  const btn = $('#btn-feed-workbench') ?? $('#btn-feed');
+  if (btn) btn.disabled = true;
   try {
     if (!state.favorites) {
-      pet.setState('thinking');
       state.favorites = await getFavorites(9);
       renderMaterials();
     }
     if (state.favorites.empty) {
-      pet.setState('error');
-      pet.sayText(escapeHtml(state.favorites.empty_notice ?? '没有可用的材料。'));
       return;
     }
 
-    pet.setState('chew');
-    pet.say('chew');
-    await sleep(1400);
-
-    // ⚠️ **台词不许早于事实**（11-19 16:3x 改）：原来这里就切 `emitting` 并说「嚼出来了」，
-    //    但真知乎调用要 3—6 秒 —— 台上会看到「桌宠说卡片好了，屏幕上却一张卡都没有」。
-    //    改成：**等卡片真的渲染出来**，再切状态、再说这句（见下方 renderCards 之后）。
-
-    // ⚠️ **真卡片**：不是把你的收藏摆出来，是知乎上的真实问题 + 真实回答。
-    //    出处是 `answer_url`（原回答链接）—— 契约层强制必填，缺了就不给这张卡。
-    const { cards, emptyNotice } = await fetchCards({ count: 3 });
+    // 真卡片：知乎真实问题 + 真实回答，出处是 answer_url（契约层强制必填）。
+    const { cards, emptyNotice } = await fetchCards({ count: 4 });
     if (!cards.length) {
-      pet.setState('idle');
-      $('#flow-cards').innerHTML = noticeBox(escapeHtml(emptyNotice), 'warn');
+      $('#flow-cards').innerHTML = `<article class="newspaper"><div class="np-empty"><b>从心日报</b></div></article>`;
       return;
     }
     state.cards = cards.map((c) => ({
-      kicker: '知乎 · 真实问题与回答',
-      title: c.source?.question_title ?? c.title ?? '（知乎上的一个真实问题）',
+      kicker: '知乎',
+      title: c.source?.question_title ?? c.title ?? '知乎问题',
       summary: c.content ?? c.source?.answer_summary ?? '',
-      meta: c.source?.answer_content_type === 'answer' ? '这条是知乎上的真实回答' : null,
-      source: { ...(c.source ?? {}), kicker: '知乎原回答' },
+      meta: null,
+      source: { ...(c.source ?? {}), kicker: '出处' },
     }));
     renderCards();
     renderList();
-    $$('.mat').forEach((el) => el.classList.add('is-eaten'));
-
-    // 卡片真的飞出来了，才说「嚼出来了」（台词与事实同一拍落地）。
-    pet.setState('emitting');
-    pet.say('digest', { note: '每张卡片的出处都能点回知乎原文' });
   } catch (err) {
-    petSayFail(err, '读收藏失败');
-    $('#flow-cards').innerHTML = noticeBox(showFail(err, '读收藏失败'), 'err');
+    $('#flow-cards').innerHTML = `<article class="newspaper"><div class="np-empty"><b>从心日报</b>${showFail(err, '读收藏失败')}</div></article>`;
   } finally {
-    btn.disabled = false;
+    // 只要出了报纸（成功/空态/失败），纸堆就退场、报纸升到书桌中央。
+    if ($('#flow-cards .newspaper')) $('#desk')?.classList.add('has-paper');
+    if (btn) btn.disabled = false;
   }
 }
 
@@ -600,13 +933,6 @@ async function loadViewpoints() {
 
     const seen = state.cards.map((c) => c.source?.question_url).filter(Boolean);
 
-    // 脚本 1:45–2:15：桌宠又切电波，去知乎把「吵起来的两边」带回来。
-    // ⚠️ **台词不许早于事实**：原来「我都带来了」是在请求**之前**说的，
-    //    可这一步要 3—6 秒（主题词挨个试还可能更久）——
-    //    台上会看到「桌宠说带来了，右侧还是空的」。
-    //    改成：**卡片真的滑进来**，才说这句（见下方 renderViews 之后）。
-    pet.setState('thinking');
-
     let res = null;
     let lastNotice = '';
     let lastErr = null;
@@ -627,20 +953,11 @@ async function loadViewpoints() {
     if (!res) {
       if (lastErr) throw lastErr;
       box.innerHTML = noticeBox(escapeHtml(lastNotice || '知乎上这次没捞到东西。'), 'warn');
-      pet.setState('idle');
       return;
     }
     state.viewpoints = res.cards ?? [];
     renderViews();
     renderList();
-
-    // 两张观点卡真的并排了，才说「我都带来了」。
-    pet.say('viewpoints');
-    // ⚠️ `pet.say()` 是**替换**不是排队 —— 两句连着说，后一句会把前一句顶掉。
-    //    留 2 秒让观众看完「我都带来了」那一拍，再上「我不替你选」。
-    await sleep(2000);
-    pet.setState('cheer');
-    pet.say('disagree', { note: '原话，附链接' });
   } catch (err) {
     box.innerHTML = noticeBox(showFail(err, '去知乎翻失败'), 'err');
     petSayFail(err, '去知乎翻失败');
@@ -766,8 +1083,103 @@ function initRoomEntry() {
   link.className = 'ch__btn ch__btn--ghost';
   link.id = 'btn-3d-room';
   link.href = '/web/3d/';
-  link.innerHTML = '<i class="ri-home-4-line" aria-hidden="true"></i>进它的 3D 房间';
+  link.innerHTML = '<i class="ri-home-4-line" aria-hidden="true"></i>进 3D 房间';
   host.appendChild(link);
+}
+
+const VERDICT_ZH = {
+  applicable: '说得对上号',
+  partially_applicable: '只对上一部分',
+  not_applicable: '对不上号',
+};
+
+/** 镜面起雾 → 文字从雾里浮现（整片同步显影，不做逐字打字机）。 */
+function fogAndReveal(buildHtml) {
+  const glass = $('#mirror-glass');
+  const ink = $('#mirror-ink');
+  if (!glass || !ink) return;
+  ink.innerHTML = '';
+  ink.scrollTop = 0;
+  glass.classList.add('glass--fogging');          // 起雾：镜面模糊
+  setTimeout(() => {
+    ink.innerHTML = buildHtml();                   // 雾最浓时写入，随后整体显影
+    // 每一块用很小的错峰成片浮现（不是一条条机械蹦出）
+    $$('#mirror-ink .mk-block').forEach((el, i) => {
+      el.style.animationDelay = `${i * 0.12}s`;
+    });
+    glass.classList.remove('glass--fogging');     // 雾缓缓退去，字从中显出
+    ink.scrollTop = 0;
+  }, 1100);
+}
+
+/** 镜子待机：镜面空着，只留反光，不放解释文字。 */
+function mirrorIdle() {
+  const ink = $('#mirror-ink');
+  if (ink) ink.innerHTML = '';
+}
+
+/** 把一次真实 /api/advice 结果排成"雾里显出的字"。出处是唯一出口。 */
+function adviceToInk(q, data) {
+  const esc = escapeHtml;
+  if (!data || data.empty || data.noAnswer) {
+    return `<div class="mk-block"><div class="mk-q">${esc(q)}</div><div class="mk-note">无出处</div></div>`;
+  }
+  const verdict = data.verdict ? (VERDICT_ZH[data.verdict] ?? data.verdict) : '';
+  // 后端原始字段是 plan（text + source_indexes），来源 ref 数组在 sources。
+  const plan = Array.isArray(data.plan) ? data.plan : (Array.isArray(data.steps) ? data.steps : []);
+  const sources = Array.isArray(data.sources) ? data.sources : [];
+  const byRef = {};
+  sources.forEach((s) => { byRef[String(s.ref)] = s; });
+
+  const stepHtml = plan.map((st, i) => {
+    const refs = Array.isArray(st.source_indexes) ? st.source_indexes
+      : (Array.isArray(st.refIndexes) ? st.refIndexes : []);
+    const links = refs.map((rf) => {
+      const s = byRef[String(rf)];
+      if (!s?.answer_url) return '';
+      return `<a class="mk-src" href="${esc(s.answer_url)}" target="_blank" rel="noopener">${esc(s.question_title ?? '知乎原文')} ↗</a>`;
+    }).join('');
+    return `<div class="mk-block mk-step" style="animation-delay:${(i + 1) * 0.12}s">
+      <span class="n">${esc(st.index ?? i + 1)}</span>
+      <div><div class="t">${esc(st.text ?? '')}</div>${links}</div>
+    </div>`;
+  }).join('');
+
+  return `<div class="mk-block"><div class="mk-q">${esc(q)}</div>
+      ${verdict ? `<span class="mk-verdict">${esc(verdict)}</span>` : ''}</div>
+    ${data.summary ? `<div class="mk-block"><div class="mk-summary">${esc(data.summary)}</div></div>` : ''}
+    ${plan.length ? stepHtml : ''}
+    ${data.caveat ? `<div class="mk-block"><div class="mk-caveat">${esc(data.caveat)}</div></div>` : ''}`;
+}
+
+/** 在工作台的魔镜里直接问答（不再跳 3D）。一个输入口 → 镜面出字，出处是唯一出口。 */
+async function askInMirror(question) {
+  const q = String(question ?? '').trim();
+  if (!q) { toast('请输入问题', 'warn'); return false; }
+  const input = $('#ask-input');
+  const btn = $('#btn-ask');
+  if (btn) btn.disabled = true;
+
+  // 先把用户这句浮在雾里
+  fogAndReveal(() => `<div class="mk-block"><div class="mk-q">${escapeHtml(q)}</div></div>`);
+
+  try {
+    const data = await getAdvice({ question: q, tone: state.tone?.tone });
+    state.advice = data;
+    state.adviceCount += 1;
+    try { localStorage.setItem('congxin-mirror-asked', JSON.stringify({ count: state.adviceCount, hasAdvice: !data.empty, sources: (data.sources ?? []).length })); } catch (e) { /* 隐私模式忽略 */ }
+    updateHeroFacts(null);
+    renderStrip();
+    // 真正出字：再起一次雾 → 整片显影（答案回来后才显，不抢在事实前面）
+    fogAndReveal(() => adviceToInk(q, data));
+    if (input) input.value = '';
+    return true;
+  } catch (err) {
+    fogAndReveal(() => `<div class="mk-block"><div class="mk-q">${escapeHtml(q)}</div><div class="mk-note">${escapeHtml(err instanceof ApiFail ? err.hint : '这次没读到，稍后再试。')}</div></div>`);
+    return false;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 /** 演示用的示例问题 —— 都是**真实的困境**，不是编出来的文案。 */
@@ -836,208 +1248,23 @@ const ASK_STYLE = {
     'border:var(--ask-src-border,1px solid rgba(127,127,127,.22)); text-decoration:none',
 };
 
-/** 建「问它」面板（内容全部由 JS 生成，不改 index.html）。 */
+/** 初始化魔镜面板：示例问题 + 事件（镜面 DOM 已在 index.html，这里只填内容与绑定）。 */
 function renderAskPanel() {
-  const panel = $('#panel-mirror');
-  if (!panel) return;
+  mirrorIdle();
 
-  // tab 标题：只在还是旧值时才改（队友自己改过就不动）
-  const tabBtn = document.querySelector('#tabs button[data-tab="mirror"]');
-  if (tabBtn && tabBtn.textContent.trim() === ASK_TAB_OLD_TITLE) {
-    tabBtn.textContent = ASK_TAB_NEW_TITLE;
-  }
-
-  panel.innerHTML = `
-    <div class="sec-title ask__head" style="flex-wrap:wrap">
-      <b style="white-space:nowrap">问它一件事</b>
-      <span class="tag" style="white-space:nowrap;flex:0 0 auto">知乎找答案</span>
-      <span class="rule" style="flex:0 0 36px"></span>
-      <span style="flex:1 1 240px;min-width:0">你说你的事，它去找<b>知乎上遇到同样问题的人</b>怎么处理的</span>
-    </div>
-    <div class="ask__bar" style="${ASK_STYLE.row}; margin-top:12px">
-      <input id="ask-input" maxlength="100" autocomplete="off"
-             placeholder="比如：工作压力大到睡不着怎么办"
-             aria-label="说一件你正遇到的事"
-             style="${ASK_STYLE.input}" />
-      <button class="btn btn--primary" id="btn-ask">让它帮我想想</button>
-    </div>
-    <div class="ask__examples" style="${ASK_STYLE.row}; margin-top:10px">
-      ${ASK_EXAMPLES.map(
-        (q) => `<button class="btn btn--secondary" data-ask-example="${escapeHtml(q)}">${escapeHtml(q)}</button>`
-      ).join('')}
-    </div>
-    <div id="ask-result" class="ask__result" style="margin-top:16px"></div>
-    ${ZHIHU_LOGIN_HINT}
-  `;
-
-  $('#btn-ask')?.addEventListener('click', () => {
+  const form = $('#mirror-ask-form');
+  form?.addEventListener('submit', (e) => {
+    e.preventDefault();
     const input = $('#ask-input');
-    askAdvice(input?.value ?? '', input);
+    askInMirror(input?.value ?? '');
   });
-  $('#ask-input')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); $('#btn-ask')?.click(); }
-  });
-  $$('#panel-mirror [data-ask-example]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const input = $('#ask-input');
-      if (input) input.value = b.dataset.askExample ?? '';
-      $('#btn-ask')?.click();
-    });
-  });
+
 }
 
-/** 三档判断 → 人话标签（不能把 `applicable` 这种机器词摆给用户看）。 */
-function verdictLabel(v) {
-  if (v === 'applicable') return { text: '这些办法对你适用', tone: 'ok' };
-  if (v === 'partially_applicable') return { text: '部分适用 —— 挑着看', tone: 'warn' };
-  return { text: '这些办法跟你这情况对不上', tone: 'warn' };
-}
-
-/**
- * 问一次 —— 「抛一个问题 → 找相似困境 → 判断适用性 → 给方案」。
- *
- * ⚠️ **台词不许早于事实**：先出方案，再让桌宠开口；
- *    失败/对不上时它说的是**真话**，不是一句安慰话。
- */
-async function askAdvice(question, inputEl) {
-  const q = String(question ?? '').trim();
-  if (!q) {
-    toast('先说一件事吧', 'warn');
-    return;
-  }
-  const box = $('#ask-result');
-  const btn = $('#btn-ask');
-  let waitTimer = null;
-  if (btn) btn.disabled = true;
-  try {
-    pet.setState('thinking');
-    pet.sayText('我去知乎上找找，看有没有人遇到过一样的。');
-    if (box) box.innerHTML = noticeBox('正在知乎上找相似的人怎么处理的……');
-    if (inputEl) inputEl.value = '';
-
-    // ⚠️ **等久了要换句话陪他等**（2026-11-24 实测：直答真实耗时 20—35 秒）。
-    //    一句「正在找…」挂 30 秒不动，用户会以为功能卡死了。
-    //    ⚠️ **只说「还在等」，不假装有进度** —— 台词不许早于事实（D62）：
-    //    我们不知道搜索有没有回来，所以**不能说**「知乎上找到了」。
-    waitTimer = setTimeout(() => {
-      if (box && box.textContent.includes('正在知乎上找')) {
-        box.innerHTML = noticeBox(escapeHtml('还在等知乎那边回话……这一步可能要 20—40 秒。'));
-      }
-    }, 8000);
-
-    const data = await getAdvice({ question: q, tone: state.tone?.tone });
-    state.advice = data;
-    state.adviceCount += 1;
-
-    if (data.empty) {
-      // ⚠️ 空数据 ≠ 失败 —— 显示后端给的那句真话，不自己编文案。
-      if (box) box.innerHTML = noticeBox(escapeHtml(data.empty_notice ?? '这次没找到相关的内容。'), 'warn');
-      revealAskResult(box);
-      pet.setState('idle');
-      pet.sayText('这次没找到能对得上的。我不给你一个查无出处的答案。');
-      return;
-    }
-
-    if (box) box.innerHTML = renderAdvice(data);
-    revealAskResult(box);
-    pet.setState('cheer');
-    // 「出处是真的」这句话，来自台词目录 —— 它说的正是这件事。
-    pet.say('source');
-  } catch (err) {
-    if (box) box.innerHTML = noticeBox(showFail(err, '没找到答案'), 'err');
-    revealAskResult(box);
-    petSayFail(err, '没找到答案');
-  } finally {
-    if (waitTimer) clearTimeout(waitTimer);
-    if (btn) btn.disabled = false;
-  }
-}
-
-/**
- * 把答案滚进视野。
- *
- * ## 为什么非得写这一段
- *
- * 工作台是队友设计的「固定高度窗口」：`.app-frame__body` 自己滚动，
- * 页面滚动**滚不到窗口内部**。答案渲染在 `#ask-result`（窗口内部），
- * 不主动滚一下的话 —— 用户点完「让它帮我想想」，屏幕上什么都没变，
- * 会以为这功能没通。
- */
-function revealAskResult(box) {
-  if (!box) return;
-  // 右下角常驻着一只悬浮桌宠（`.pc`），留出它的高度，别压住最后一条出处。
-  box.style.scrollMarginBottom = '96px';
-  requestAnimationFrame(() => {
-    try {
-      box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    } catch {
-      /* 老浏览器不认 scrollIntoView 的参数 —— 滚不动也不影响结果 */
-    }
-  });
-}
-
-/** 一步方案的依据标注（**编号就是出处区块里的编号**，能对上）。 */
-function srcNote(refs) {
-  const list = Array.isArray(refs) ? refs : [];
-  if (!list.length) return '';
-  return `<span style="opacity:var(--ask-muted,.62); font-size:12px; margin-left:8px">依据 ${list.map((n) => escapeHtml(String(n))).join('、')} 条</span>`;
-}
-
-/** 方案 + 出处的渲染。出处**全部是上游真实 URL**（模型只回了编号）。 */
-function renderAdvice(data) {
-  const v = verdictLabel(data.verdict);
-  const plan = data.plan ?? [];
-  const sources = data.sources ?? [];
-
-  const steps = plan.length
-    ? `<div class="ask__plan" style="${ASK_STYLE.row}; flex-direction:column; align-items:stretch; margin-top:10px">
-        ${plan
-          .map(
-            (s) => `<div class="ask__step" style="${ASK_STYLE.step}">
-              <b class="ask__step-no" style="min-width:22px">${escapeHtml(String(s.index ?? ''))}</b>
-              <span class="ask__step-text">${escapeHtml(s.text ?? '')}${srcNote(s.source_indexes)}</span>
-            </div>`
-          )
-          .join('')}
-      </div>`
-    : '';
-
-  const srcHtml = sources.length
-    ? `<div class="ask__sources" style="margin-top:14px">
-        <div class="sec-title ask__sources-title" style="margin-top:0;flex-wrap:wrap">
-          <b style="white-space:nowrap">依据</b>
-          <span class="rule" style="flex:0 0 36px"></span>
-          <span style="flex:1 1 auto;min-width:0">${sources.length} 条知乎出处 · 都能点回原文</span>
-        </div>
-        ${sources
-          .map(
-            (s) => `<a class="ask__src" style="${ASK_STYLE.src}" href="${escapeHtml(s.answer_url ?? s.question_url ?? '#')}"
-               target="_blank" rel="noopener">
-              <div class="ask__src-title">[${escapeHtml(String(s.ref ?? ''))}] ${escapeHtml(s.question_title ?? '')}</div>
-              <div class="ask__src-meta" style="opacity:var(--ask-muted,.72); font-size:12px; margin-top:3px">
-                ${escapeHtml(s.author_name ?? '匿名')}${s.vote_up_count != null ? ` · ${s.vote_up_count} 赞同` : ''}
-              </div>
-            </a>`
-          )
-          .join('')}
-      </div>`
-    : '';
-
-  const caveat = data.caveat
-    ? `<div class="ask__caveat" style="margin-top:12px; opacity:var(--ask-muted,.8); font-size:13px">${escapeHtml(data.caveat)}</div>`
-    : '';
-
-  return `
-    <div class="ask__card" style="${ASK_STYLE.card}">
-      <div class="sec-title ask__card-head" style="margin-top:0;flex-wrap:wrap">
-        <b class="ask__summary" style="flex:1 1 auto;min-width:0">${escapeHtml(data.summary || v.text)}</b>
-        <span class="tag ${v.tone === 'ok' ? '' : 'amber'} ask__verdict" style="white-space:nowrap;flex:0 0 auto">${escapeHtml(v.text)}</span>
-      </div>
-      ${steps}
-      ${caveat}
-      ${srcHtml}
-    </div>`;
-}
+// 问答能力已归位到 3D 房间的立镜（web/3d/index.html 的镜前问答面板）：
+// 原来这套 verdictLabel/askAdvice/renderAdvice/srcNote/revealAskResult 只在本页自己问答时用，
+// 现在主页的「问它」输入只是入口（askInMirror → 跳 /web/3d/?q=...），故整段移除，不留死代码。
+// 桌宠浮窗的 ask() 仍直连 /api/advice（共用后端缓存），与主页问答入口互不影响。
 
 /** 切到「问它」标签页（复用它自己的点击处理器，状态不会走偏）。 */
 function switchToAskTab() {
@@ -1051,7 +1278,7 @@ function renderStrip() {
   const f = state.favorites;
   const strip = $('#strip');
   if (!f || f.empty) {
-    strip.innerHTML = `<div class="proof">还没读到知乎数据</div>`;
+    strip.innerHTML = `<div class="proof">暂无数据</div>`;
     return;
   }
   const top = (f.category_distribution ?? [])[0];
@@ -1062,17 +1289,16 @@ function renderStrip() {
   const asked = state.adviceCount;
   const sigHtml = asked > 0 ? `${asked}<i>次问过它</i>` : '还没<i>问过它</i>';
   strip.innerHTML = `
-    <div class="stat hl"><div class="n">${f.collected_count ?? 0}<i>条收藏</i></div><div class="l">真实账号数据</div></div>
+    <div class="stat hl"><div class="n">${f.collected_count ?? 0}<i>条收藏</i></div><div class="l">真实数据</div></div>
     <div class="sep"></div>
-    <div class="stat"><div class="n">${top ? Math.round((top.ratio ?? 0) * 100) : 0}<i>% ${escapeHtml(top?.category ?? '—')}</i></div><div class="l">收藏分类 · 排第一</div></div>
+    <div class="stat"><div class="n">${top ? Math.round((top.ratio ?? 0) * 100) : 0}<i>% ${escapeHtml(top?.category ?? '—')}</i></div><div class="l">收藏分类</div></div>
     <div class="sep"></div>
-    <div class="stat"><div class="n">${span.span_days ?? 0}<i>天跨度 / 集中在 ${span.distinct_days ?? 0} 天</i></div><div class="l">任务驱动型收藏</div></div>
+    <div class="stat"><div class="n">${span.span_days ?? 0}<i>天跨度 / 集中在 ${span.distinct_days ?? 0} 天</i></div><div class="l">收藏跨度</div></div>
     <div class="sep"></div>
-    <div class="stat amber"><div class="n">${sigHtml}</div><div class="l">知乎找答案</div></div>
+    <div class="stat amber"><div class="n">${sigHtml}</div><div class="l">问过它</div></div>
     <div class="sep"></div>
     <div class="proof">
-      数字与链接均为 <b>真实账号实测</b><br />
-      刘看山形象来自<b>知乎官方黑客松开放素材</b>，仅本届比赛期间可用
+      <b>真实账号数据</b>
     </div>`;
 }
 
@@ -1101,61 +1327,45 @@ async function init() {
   // 落版（脚本 4:50—5:00 那一拍）：顶栏按钮 / 键盘 O、End / 演练结束自动出
   initOutro(pet);
 
-  // 台词先来：没有它，桌宠说不成话
+  // 语气只用于后端生成回答的口吻，不再让看山说话。
   try {
     state.tone = await getTone();
     pet.setTone(state.tone);
     renderToneSwitch();
-    pet.setState('greet');
-    pet.say('opening', { note: '说说一件你正遇到的难事' });
   } catch (err) {
-    pet.setState('error');
-    pet.sayText(escapeHtml(err instanceof ApiFail ? err.hint : '台词加载失败。'));
+    console.warn('[从心] 语气加载失败', err);
   }
 
-  // 桌宠伴侣（借鉴 my-neuro 的常驻交互）：可拖拽、主动搭话、打字对话、本机记忆。
-  // 数据全部来自真实接口快照与台词目录；真问题走后端去知乎找相似困境，不编造。
+  // 看山对话：常驻桌宠浮窗。首屏「聊聊」与桌宠入口 → 打开它，跟看山说话。
   companion = new PetCompanion(pet, {
     getFacts: () => ({
       count: collectedCount(state.favorites),
       quota: state.quota,
     }),
     getTone: () => state.tone,
-    // ⚠️ 走**同一个** `/api/advice` 接口 —— 浮窗和工作台「问它」面板共用后端
-    //    那两层 5 分钟缓存（`advice:pool:*` / `advice:full:*`），
-    //    所以同一个问题在两处问，**只烧一次直答额度**。
-    ask: async (question) => {
-      const data = await getAdvice({ question, tone: state.tone?.tone });
-      state.advice = data;
-      state.adviceCount += 1;
-      // 「问过它 N 次」那几个数字要跟着变（首屏对话轮数 + 底栏第四块）
-      updateHeroFacts(null);
-      renderStrip();
-      return data;
-    },
+    // 真问题直连 /api/advice（与魔镜共用后端缓存，互不影响）。
+    ask: (question) => getAdvice({ question, tone: state.tone?.tone }),
   });
-
-  // 首屏两只入口都打开同一个常驻对话面板，情绪素材共用
-  $('#ch-talk')?.addEventListener('click', () => { companion.setOpen(true); companion.setMood('greet'); });
-  $('#ch-pet')?.addEventListener('click', () => { companion.setOpen(true); companion.setMood('greet'); });
+  const openCompanion = () => companion?.setOpen(true);
+  $('#ch-talk')?.addEventListener('click', openCompanion);
+  $('#ch-pet')?.addEventListener('click', openCompanion);
 
   // 首屏那只桌宠现在用官方动画 WebP（2026-11-23 22:3x 拟真审计换掉了那段
   // AI 生成的 mp4），**没有 video，也就不需要 no-video 回退逻辑** ——
   // 情绪素材由 pet-companion.js 直接换 src，首屏与浮窗共用同一套。
 
   // 顶栏详情（身份 + 今日额度，点胶囊展开）
-  initNavDetail();
+  initAuthModal();
 
-  // 首屏主视觉切「问它」口径（只在队友还是旧文案时才改 —— 见 renderHeroAsk 注释）
-  const heroChanged = renderHeroAsk();
-  if (heroChanged.length) console.log('[从心] 首屏口径已切「问它」：', heroChanged.join(', '));
+  // 首屏保持静态陪伴口径，不再运行时改写成「问它一件事」。
 
   // 首屏挂 3D 房间入口（3D 场景早就接好接口了，但产品里没入口 —— D80）
   initRoomEntry();
 
   renderAskPanel();
-  renderCards();
+  // 报纸不预渲染：书桌初始只摆一叠纸 + 取报按钮，取报后才抽出今日头版。
   await loadProfile();
+  await applyAccountPill();   // 本站账号登录时，顶栏昵称优先（覆盖上面的知乎默认文案）
   await loadQuota();   // 日报要用真实额度，等它回来
 
   // 材料：真实收藏
@@ -1166,11 +1376,10 @@ async function init() {
     recordDailyRead(collectedCount(state.favorites));
     renderMaterials();
     renderStrip();
-    // 脚本 0:15：材料摊开了，桌宠转头问一句「要不我先啃一口？」
-    pet.setState('greet');
-    pet.say('offer', { note: '拖一条到它身上，或者点下面的按钮' });
-    // 悬浮桌宠主动搭话（真实事件：收藏刚读到）：台词来自 tone 目录，条数是真实数据
-    companion?.proactive('source', `刚读到 ${collectedCount(state.favorites)} 条真实收藏。`);
+    // 看山主动搭话：只在读到真实收藏时开口，话来自 tone 台词目录，不编。
+    if (!demoMode && collectedCount(state.favorites) > 0) {
+      companion?.proactive('digest');
+    }
   } catch (err) {
     $('#materials').innerHTML = noticeBox(showFail(err, '读收藏失败'), 'err');
     favError = err instanceof ApiFail ? err.hint : '出了点问题，稍后再试一次。';
@@ -1191,8 +1400,9 @@ async function init() {
   updateHeroFacts(favError);
 
   // 事件
-  $('#btn-feed').addEventListener('click', feed);
-  $('#btn-views').addEventListener('click', loadViewpoints);
+  $('#btn-feed')?.addEventListener('click', feed);
+  $('#btn-feed-workbench')?.addEventListener('click', feed);
+  $('#btn-views')?.addEventListener('click', loadViewpoints);
   // ⚠️ D80：工作台原来那两颗「看一次断层」/「看认知版图」按钮（`#btn-tension` / `#btn-terrain`）
   //    在 `web/index.html` 里，认知闭环下线（D66）后背后没有功能 —— **已由用户拍板删除**，
   //    对应的 CSS 规则也一并清了。我们这边**从来没有绑过它们的 handler**，现在也不用管了。
@@ -1218,115 +1428,24 @@ async function init() {
     tabs.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
-  // 脚本 1:15：看第一条 → 桌宠说一句「这是知乎上真有人写过的」
-  // 挂在**卡片**上（点标题或点出处都算「看这条」）；
-  // ⚠️ 没有出处的卡（本地拖进来的材料）**不说这句** —— 那不是知乎上写的。
-  document.addEventListener('click', (e) => {
-    const card = e.target?.closest?.('.card');
-    if (!card) return;
-    if (!card.querySelector('a.src[href]')) return;
-    pet.say('source', { note: '每张卡片的出处都能点回知乎原回答' });
-  });
-
-  const dz = $('#dropzone');
-  dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('is-over'); });
-  dz.addEventListener('dragleave', () => dz.classList.remove('is-over'));
-  dz.addEventListener('drop', async (e) => {
-    e.preventDefault();
-    dz.classList.remove('is-over');
-    const file = e.dataTransfer?.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    state.cards.unshift({
-      kicker: '卡片 · 你给的材料',
-      title: file.name,
-      summary: text.slice(0, 220),
-      meta: '本地材料：没有知乎出处（卡片的出处只来自知乎真实内容）',
-      source: {},
-    });
-    renderCards();
-    renderList();
-    pet.setState('emitting');
-    pet.say('digest', { note: '这条是你自己的材料，没有知乎出处' });
-  });
-
-  // 脚本 0:15–0:30：把收藏**拖到桌宠身上** → 它张嘴嚼。
-  const petEl = $('#pet');
-  petEl.addEventListener('dragover', (e) => {
-    // 只有拖的是收藏条目（text/plain）才接；拖本地文件走 dropzone 那条路
-    if (!e.dataTransfer?.types?.includes('text/plain')) return;
-    e.preventDefault();
-    petEl.classList.add('is-drop');
-  });
-  petEl.addEventListener('dragleave', () => petEl.classList.remove('is-drop'));
-  petEl.addEventListener('drop', (e) => {
-    petEl.classList.remove('is-drop');
-    const txt = e.dataTransfer?.getData?.('text/plain') ?? '';
-    if (!txt) return;
-    e.preventDefault();
-    e.stopPropagation();
-    feed();
-  });
-  // 收藏条目的拖拽源
-  document.addEventListener('dragstart', (e) => {
-    const mat = e.target?.closest?.('.mat');
-    if (!mat) return;
-    e.dataTransfer?.setData('text/plain', mat.textContent ?? '');
-  });
-
-  // 阶段切换
+  // 物件切换（报纸 / 魔镜）—— 只切焦点，不说话、不跳页
   $$('#tabs button').forEach((b) => {
     b.addEventListener('click', () => {
-      $$('#tabs button').forEach((x) => x.classList.remove('is-on'));
+      $$('#tabs button').forEach((x) => { x.classList.remove('is-on'); x.setAttribute('aria-selected', 'false'); });
       b.classList.add('is-on');
+      b.setAttribute('aria-selected', 'true');
       const tab = b.dataset.tab;
-      $('#panel-flow').classList.toggle('hidden', tab !== 'flow');
-      $('#panel-mirror').classList.toggle('hidden', tab !== 'mirror');
-      if (tab === 'mirror') {
-        pet.setState('greet');
-        // 切到「问它」这一栏时，桌宠**主动**开口 —— 但只说一句**不承诺结果**的话
-        // （它还没去找过答案，不能说「我找到了」）。
-        pet.sayText('有想不通的事就说一声，我上知乎替你翻翻。');
-      } else {
-        // 脚本 2:45：卡片先收进右侧栏
-        pet.setState('idle');
-        pet.say('park', { note: '卡片先收进右边那栏' });
-      }
+      $('#panel-flow')?.classList.toggle('hidden', tab !== 'flow');
+      $('#panel-mirror')?.classList.toggle('hidden', tab !== 'mirror');
     });
   });
 
-  // 首次上手引导（web/js/onboarding.js）
-  //
-  // ⚠️ 判据全部读**真实状态**（卡片数 / 问过几次 / 拿到方案没有），
-  //    引导自己不发任何知乎请求 —— 它只指路，不替用户做，也不烧额度。
-  guide = initOnboarding({
-    probe: () => ({
-      cards: state.cards.length,
-      asked: state.adviceCount,
-      advice: Boolean(state.advice && !state.advice.empty),
-      tab: document.querySelector('#tabs button[data-tab="mirror"]')?.classList.contains('is-on') ?? false,
-    }),
-    switchTab: (tab) => { if (tab === 'mirror') switchToAskTab(); },
-    autoStart: !demoMode,
-    // 走通了（不是「跳过」）→ 弹那张完成卡，**数字全部来自真实状态**。
-    // ⚠️ 原来这条线没人调 `showDone()` —— 走完了没有反馈（2026-11-24 换主线时补上）。
-    onFinish: ({ skipped }) => {
-      if (skipped) return;
-      guide?.showDone({
-        favorites: collectedCount(state.favorites),
-        asked: state.adviceCount,
-        sources: state.advice?.sources?.length ?? 0,
-      });
-    },
-  });
-  $('#btn-guide')?.addEventListener('click', () => guide?.start(0));
-
-  // 演练模式：?demo=1 自动串一遍（脚本从桌宠开始，先翻到内页，别停在日报头版）
+  // 演练模式：?demo=1 自动串一遍
   if (demoMode) {
-    $('#pet')?.scrollIntoView({ block: 'center' });   // 桌宠在工作台里，脚本从它开始
-    $('#tabs')?.scrollIntoView({ block: 'start' });
+    $('#desk')?.scrollIntoView({ block: 'center' });
     const { runDemo } = await import('./demo.js');
-    runDemo({ state, feed, loadViewpoints, askAdvice, showOutro });
+    // 问它这一步直接在桌面魔镜里问答（askInMirror，不再跳 3D）。
+    runDemo({ state, feed, loadViewpoints, askAdvice: askInMirror, showOutro });
   }
 }
 

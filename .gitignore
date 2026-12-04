@@ -25,6 +25,9 @@ docs/sources/zhihu-cli-skill/
 secrets/
 .secrets/
 
+# 本站账号库（含 scrypt 哈希与 salt，绝不入库）
+server/data/
+
 # 他人材料，待队友同意后再决定是否公开
 docs/sources/队友桌宠想法-原始.txt
 

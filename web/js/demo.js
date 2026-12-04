@@ -59,21 +59,23 @@ export async function runDemo(ctx) {
   await wait(1600);
   document.querySelector('#tabs button[data-tab="mirror"]')?.click();
 
-  // ---- 4. 抛一个问题 → 它上知乎找相似困境 → 出方案 ----
+  // ---- 4. 抛一个问题 → 交给 3D 立镜去做（带 ?q=&demo=1 跳到镜前问答）----
   //
-  // ⚠️ 先把话**打进输入框**再问：观众要看见「它接的是我说的话」，
-  //    凭空冒出答案像是它自己想的。
-  step(4, '抛一个问题 → 知乎找相似困境 → 给方案');
+  // 问答能力已归位到 3D 房间的立镜：主页这块输入框只是入口。
+  // 先把话打进输入框让观众看见「它接的是我说的话」，再跳到镜子出方案+出处。
+  step(4, '抛一个问题 → 交给立镜 → 知乎找相似困境 → 给方案');
   await wait(1500);
   const input = document.querySelector('#ask-input');
   if (input) input.value = DEMO_QUESTION;
-  await askAdvice(DEMO_QUESTION, input);
 
-  // ---- 5. 落版（脚本 4:50—5:00 那一拍）----
+  // ---- 5. 落版（脚本 4:50—5:00 那一拍）—— 跳镜子前先落版 ----
   step(5, '落版');
-  await wait(1400);
+  await wait(1000);
   showOutro?.();
+  await wait(1600);
 
-  step(6, '完');
+  // 跳到 3D 立镜执行问答（askAdvice 此处已是 askInMirror：带问题 + demo 透传）
+  step(6, '进立镜问它');
+  await askAdvice(DEMO_QUESTION, input);   // 跳页 → 后续由 3D 镜前问答演示接管
   return true;
 }

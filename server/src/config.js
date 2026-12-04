@@ -142,6 +142,63 @@ export const config = {
 };
 
 /**
+ * 运行期设置 Access Secret（浮窗「填入密钥」用）。
+ *
+ * ⚠️ 只写进程内存，**不落盘、不写日志、不进任何响应体**；
+ *    进程重启后失效，仍以文件/环境变量为准。
+ *    `zhihu/client.js` 每次请求都读 `config.accessSecret`，所以调用后立刻生效。
+ * @param {string} value 密钥明文；空串等价清空。
+ * @returns {boolean} 是否已配置（只回布尔，绝不回传密钥本身）
+ */
+export function setAccessSecret(value) {
+  const clean = typeof value === 'string' ? value.trim() : '';
+  config.accessSecret = clean;
+  return Boolean(clean);
+}
+
+/** 当前是否已配置密钥（只回布尔，供状态查询用）。 */
+export function hasAccessSecret() {
+  return Boolean(config.accessSecret);
+}
+
+/**
+ * 运行期设置 OAuth 凭证（浮窗「配置登录」用）。
+ *
+ * 赛事发放的 App ID / App Key 可能晚于构建到位——与其让登录永远「未开放」，
+ * 不如允许在浮窗里填入后立刻生效。只写进程内存，不落盘、不写日志、不进任何响应体；
+ * oauth.js 的 oauthConfigured()/buildAuthorizeUrl()/exchangeCodeForToken() 每次都读 config，
+ * 所以调用后登录入口立即开放。进程重启后失效（仍以环境变量为准）。
+ *
+ * @param {{appId?: string, appKey?: string, redirectUri?: string}} values
+ * @returns {{configured: boolean, app_id_set: boolean, app_key_set: boolean, redirect_uri_set: boolean}}
+ *          只回布尔，绝不回传任何凭证本身
+ */
+export function setOAuthConfig(values = {}) {
+  const appId = typeof values.appId === 'string' ? values.appId.trim() : '';
+  const appKey = typeof values.appKey === 'string' ? values.appKey.trim() : '';
+  const redirectUri = typeof values.redirectUri === 'string' ? values.redirectUri.trim() : '';
+  if (appId) config.oauthAppId = appId;
+  if (appKey) config.oauthAppKey = appKey;
+  if (redirectUri) config.oauthRedirectUri = redirectUri;
+  return {
+    configured: Boolean(config.oauthAppId && config.oauthAppKey && config.oauthRedirectUri),
+    app_id_set: Boolean(config.oauthAppId),
+    app_key_set: Boolean(config.oauthAppKey),
+    redirect_uri_set: Boolean(config.oauthRedirectUri),
+  };
+}
+
+/** OAuth 凭证配置情况（只回布尔，绝不回显值）。 */
+export function oauthConfigFlags() {
+  return {
+    configured: Boolean(config.oauthAppId && config.oauthAppKey && config.oauthRedirectUri),
+    app_id_set: Boolean(config.oauthAppId),
+    app_key_set: Boolean(config.oauthAppKey),
+    redirect_uri_set: Boolean(config.oauthRedirectUri),
+  };
+}
+
+/**
  * 启动时自检：缺关键配置要**大声说出来**。
  *
  * ⚠️ **11-19 改：不再 `process.exit(1)`**。

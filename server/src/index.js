@@ -30,11 +30,13 @@ import { behaviorRouter } from './routes/behavior.js';
 import { adviceRouter } from './routes/advice.js';
 import { toneRouter } from './routes/tone.js';
 import { authRouter } from './routes/auth.js';
+import { accountRouter } from './routes/account.js';
 import { cardsRouter } from './routes/cards.js';
 import { loadTaxonomy } from './taxonomy.js';
 import { loadTone } from './tone.js';
 import { sessionStats } from './session.js';
 import { authContextMiddleware, authSessionStats } from './lib/auth-session.js';
+import { accountCount } from './lib/local-accounts.js';
 import { mountWeb } from './lib/web-static.js';
 
 const app = express();
@@ -51,6 +53,7 @@ app.get('/api/health', (req, res) => {
     cache: cacheStats(),
     sessions: sessionStats(),
     auth: authSessionStats(),
+    local_accounts: accountCount(),
     oauth_configured: Boolean(config.oauthAppId && config.oauthAppKey && config.oauthRedirectUri),
     taxonomy_version: (() => {
       try {
@@ -86,6 +89,7 @@ app.use(behaviorRouter);
 app.use(adviceRouter);
 app.use(toneRouter);
 app.use(authRouter);
+app.use(accountRouter);
 app.use(cardsRouter);
 
 // 前端页面与素材挂到**同一个进程**（D22 部署形态：前端 + Node 单进程）。
