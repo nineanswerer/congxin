@@ -176,5 +176,26 @@ export const getCards = ({ topic, count = 2, seenSources, tone, sameQuestion }) 
 /** 当前身份：OAuth / 开发期自读。 */
 export const getProfile = () => apiGet('/api/auth/profile').then((r) => r.data);
 
+/** 凭据浮窗入口状态：OAuth 是否可登录、密钥是否已配置（只回布尔）。 */
+export const getAuthStatus = () => apiGet('/api/auth/status').then((r) => r.data);
+
+/** 运行期填入 Access Secret（只提交，响应不回显密钥）。 */
+export const setAccessSecret = (accessSecret) =>
+  apiPost('/api/auth/secret', { access_secret: accessSecret }).then((r) => r.data);
+
+/** 运行期填入 OAuth 登录凭证（App ID / App Key / 可选回调地址；响应只回逐项布尔）。 */
+export const setOAuthConfig = (appId, appKey, redirectUri) =>
+  apiPost('/api/auth/oauth-config', {
+    app_id: appId, app_key: appKey, redirect_uri: redirectUri || '',
+  }).then((r) => r.data);
+
+/** 本站账号（软件自带账号，与知乎 OAuth 独立）。 */
+export const getAccountMe = () => apiGet('/api/account/me').then((r) => r.data);
+export const registerAccount = (username, password, nickname) =>
+  apiPost('/api/account/register', { username, password, nickname }).then((r) => r.data);
+export const loginAccount = (username, password) =>
+  apiPost('/api/account/login', { username, password }).then((r) => r.data);
+export const logoutAccount = () => apiPost('/api/account/logout').then((r) => r.data);
+
 /** 额度。 */
 export const getQuota = () => apiGet('/api/quota').then((r) => r.data);

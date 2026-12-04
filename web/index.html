@@ -44,10 +44,14 @@
 <link rel="stylesheet" href="vendor/remixicon/remixicon.css" />
 <!-- 从心项目自己的样式：Apple token → 产品窗口 → 陪伴空间 → 常驻桌宠面板 -->
 <link rel="stylesheet" href="css/app.css" />
+<link rel="stylesheet" href="css/workbench-stage.css" />
 <link rel="stylesheet" href="css/apple-blue-tokens.css" />
 <link rel="stylesheet" href="css/companion-home.css" />
 <link rel="stylesheet" href="css/pet-companion.css" />
 <link rel="stylesheet" href="css/onboarding.css" />
+<!-- 全站统一暖金深棕主题：最后加载，覆盖 kit 抽牌的荧光绿/治愈蓝，与工作台/3D/加载页一致 -->
+<link rel="stylesheet" href="css/warm-theme.css" />
+<link rel="stylesheet" href="css/premium-ui.css" />
 <script>
 /* 统一主题入口：无手动偏好时跟随系统，并落成一个确定的 data-theme，
    保证背景图遮罩与文字 token 走同一套模式（Apple 双模式对比度要求）。 */
@@ -79,8 +83,8 @@
         <a class="nav__link" href="#top">陪伴</a>
         <div class="nav__menu">
           <div class="wrap grid">
-            <div class="menu-col span-3"><p class="t-label">从这里开始</p><a href="#top">叫刘看山出来<span>点一下首屏的桌宠，就能聊天</span></a><a href="#paper">读今天的日报<span>真实收藏印成的一张报</span></a></div>
-            <div class="menu-col span-3"><p class="t-label">往下</p><a href="#workbench">喂给它一条收藏<span>拖进来，它开始读</span></a><a href="#how">它记住了什么<span>本机足迹，不上传</span></a></div>
+            <div class="menu-col span-3"><p class="t-label">开始</p><a href="#top">陪伴</a><a href="#paper">日报</a></div>
+            <div class="menu-col span-3"><p class="t-label">更多</p><a href="#workbench">工作台</a></div>
           </div>
         </div>
       </div>
@@ -103,10 +107,96 @@
           <div class="nav__detail-row"><span class="k">今日额度</span><span class="v" id="detail-quota">…</span></div>
         </div>
       </div>
-      <a class="btn btn--primary" href="#workbench" id="btn-feed">喂桌宠 · 开始读</a>
+      <a class="btn btn--primary" href="#workbench" id="btn-feed">开始读</a>
     </div>
   </div>
 </header>
+
+<!-- 接入知乎浮窗：点顶栏状态胶囊打开。① 登录知乎账号（OAuth）② 填入 Access Secret。
+     密钥只走后端 POST，浮窗只显示「已配置/未配置」，绝不回显明文或掩码。 -->
+<div class="auth-modal" id="auth-modal" hidden role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+  <div class="auth-modal__backdrop" data-auth-close></div>
+  <div class="auth-modal__card">
+    <button class="auth-modal__x" type="button" data-auth-close aria-label="关闭">×</button>
+    <div class="auth-modal__eyebrow">接入知乎</div>
+    <h2 class="auth-modal__title" id="auth-modal-title">接入</h2>
+
+    <div class="auth-block auth-block--account">
+      <div class="auth-block__head">
+        <span class="auth-block__no">00</span>
+        <h3>从心账号</h3>
+        <span class="auth-chip" id="account-state">检查中…</span>
+      </div>
+            <div id="account-logged" hidden>
+        <p class="account-hello">你好，<strong id="account-nickname"></strong></p>
+        <button class="btn btn--ghost auth-block__btn" id="account-logout-btn" type="button">退出本站账号</button>
+      </div>
+      <div id="account-forms">
+        <div class="account-tabs" role="tablist">
+          <button type="button" class="account-tab is-on" data-acct-tab="login" role="tab">登录</button>
+          <button type="button" class="account-tab" data-acct-tab="register" role="tab">注册</button>
+        </div>
+        <form class="account-form" id="account-login-form">
+          <input id="acct-login-user" type="text" autocomplete="username" placeholder="用户名" aria-label="用户名" />
+          <input id="acct-login-pass" type="password" autocomplete="current-password" placeholder="密码" aria-label="密码" />
+          <button class="btn btn--primary" type="submit">登录</button>
+          <p class="account-switch">还没账号？<button type="button" class="account-switch__link" data-acct-tab="register">注册</button></p>
+        </form>
+        <form class="account-form" id="account-register-form" hidden>
+          <input id="acct-reg-user" type="text" autocomplete="username" placeholder="用户名（2—24 字）" aria-label="用户名" />
+          <input id="acct-reg-nick" type="text" placeholder="昵称（可选）" aria-label="昵称" />
+          <input id="acct-reg-pass" type="password" autocomplete="new-password" placeholder="密码（至少 6 字）" aria-label="密码" />
+          <button class="btn btn--primary" type="submit">注册并登录</button>
+          <p class="account-switch">有账号？<button type="button" class="account-switch__link" data-acct-tab="login">登录</button></p>
+        </form>
+              </div>
+    </div>
+
+    <div class="auth-sep"><span>知乎连接</span></div>
+
+    <div class="auth-block">
+      <div class="auth-block__head">
+        <span class="auth-block__no">01</span>
+        <h3>登录知乎账号</h3>
+        <span class="auth-chip" id="auth-login-state">检查中…</span>
+      </div>
+            <button class="btn btn--primary auth-block__btn" id="auth-login-btn" type="button">去登录知乎</button>
+      <button class="auth-config-toggle" id="auth-config-toggle" type="button" aria-expanded="false" aria-controls="auth-config-form">配置凭证 ▾</button>
+      <form class="auth-config-form" id="auth-config-form" hidden>
+        <label class="auth-field">
+          <span>App ID</span>
+          <input id="auth-app-id" type="text" autocomplete="off" spellcheck="false" placeholder="App ID" />
+        </label>
+        <label class="auth-field">
+          <span>App Key</span>
+          <input id="auth-app-key" type="password" autocomplete="off" spellcheck="false" placeholder="App Key" />
+        </label>
+        <label class="auth-field">
+          <span>回调地址</span>
+          <input id="auth-redirect-uri" type="text" autocomplete="off" spellcheck="false" placeholder="回调地址（可选）" />
+        </label>
+        <button class="btn btn--primary auth-block__btn" id="auth-config-save" type="submit">保存</button>
+      </form>
+    </div>
+
+    <div class="auth-sep"><span>或</span></div>
+
+    <div class="auth-block">
+      <div class="auth-block__head">
+        <span class="auth-block__no">02</span>
+        <h3>填入 Access Secret</h3>
+        <span class="auth-chip" id="auth-secret-state">检查中…</span>
+      </div>
+            <form class="auth-secret-form" id="auth-secret-form">
+        <input id="auth-secret-input" type="password" autocomplete="off" spellcheck="false"
+               placeholder="Access Secret" aria-label="Access Secret" />
+        <button class="btn btn--primary" type="submit">接入</button>
+      </form>
+    </div>
+
+    <p class="auth-modal__err" id="auth-modal-err" hidden></p>
+  </div>
+</div>
 
 <main id="top">
 
@@ -115,22 +205,23 @@
     <div class="ch-sky" aria-hidden="true"></div>
     <div class="wrap ch__wrap">
       <div class="ch__copy">
-        <p class="ch__eyebrow"><i class="ri-heart-2-line" aria-hidden="true"></i>从心 · 一个住在页面角落的陪伴者</p>
-        <h1 id="ch-h">读过的东西，<br />它会替你记着。</h1>
-        <p class="ch__lead">刘看山就待在你身边。你把知乎收藏交给它，它读出真实条目、印成日报，也记得你们聊过几句——只存在这台浏览器。</p>
+        <h1 id="ch-h">从心</h1>
         <div class="ch__actions">
-          <button class="ch__btn ch__btn--primary" type="button" id="ch-talk"><i class="ri-chat-3-line" aria-hidden="true"></i>叫它出来聊聊</button>
-          <a class="ch__btn ch__btn--ghost" href="#paper"><i class="ri-newspaper-line" aria-hidden="true"></i>先看看今天的日报</a>
+          <button class="ch__btn ch__btn--primary" type="button" id="ch-talk"><i class="ri-chat-3-line" aria-hidden="true"></i>聊聊</button>
+          <a class="ch__btn ch__btn--ghost" href="#paper"><i class="ri-newspaper-line" aria-hidden="true"></i>日报</a>
+          <!-- 登录入口（常驻，任何屏宽可见）：点开和顶栏胶囊同一个「接入知乎 / 从心账号」浮窗。
+               顶栏胶囊在窄屏会被响应式隐藏，所以首屏单独放一枚明确写着「登录 / 注册」的按钮。 -->
+          <button class="ch__btn ch__btn--ghost ch__btn--login" type="button" id="btn-login-entry"><i class="ri-user-3-line" aria-hidden="true"></i><span id="btn-login-text">登录 / 注册</span></button>
         </div>
         <div class="ch__facts" id="ch-facts">
-          <div class="ch__fact"><i class="ri-bookmark-2-line" aria-hidden="true"></i><b id="ch-count">…</b><span>今日真实收藏</span></div>
-          <div class="ch__fact"><i class="ri-chat-1-line" aria-hidden="true"></i><b id="ch-turns">0</b><span>本机对话句数</span></div>
-          <div class="ch__fact"><i class="ri-calendar-check-line" aria-hidden="true"></i><b id="ch-days">0</b><span>本机足迹天数</span></div>
+          <div class="ch__fact"><i class="ri-bookmark-2-line" aria-hidden="true"></i><b id="ch-count">…</b><span>收藏</span></div>
+          <div class="ch__fact"><i class="ri-chat-1-line" aria-hidden="true"></i><b id="ch-turns">0</b><span>对话</span></div>
+          <div class="ch__fact"><i class="ri-calendar-check-line" aria-hidden="true"></i><b id="ch-days">0</b><span>天数</span></div>
         </div>
       </div>
       <div class="ch__scene">
         <div class="ch__halo" aria-hidden="true"></div>
-        <div class="ch__bubble" id="ch-bubble" aria-live="polite"><i class="ri-sparkling-2-line" aria-hidden="true"></i><span id="ch-bubble-text">今天想读点什么？</span></div>
+        <div class="ch__bubble" id="ch-bubble" aria-live="polite"><i class="ri-sparkling-2-line" aria-hidden="true"></i><span id="ch-bubble-text">你好</span></div>
         <button class="ch__pet" id="ch-pet" type="button" aria-label="点一下和刘看山说话">
           <!-- 首屏桌宠用**官方素材**的动画 WebP。
                ⚠️ 这里原来放的是一段 AI 生成的 mp4（队友 12-23 12:45 提交的
@@ -143,68 +234,25 @@
             <img class="ch__pet-img" src="../assets/kanshan/idle.webp" alt="刘看山" />
           </span>
         </button>
-        <div class="ch__note ch__note--a"><i class="ri-bookmark-2-line" aria-hidden="true"></i>今日真实收藏 <b id="ch-note-count">…</b> 条</div>
-        <div class="ch__note ch__note--b"><i class="ri-lock-line" aria-hidden="true"></i>本机记忆 · 不上传</div>
+        <div class="ch__note ch__note--a"><i class="ri-bookmark-2-line" aria-hidden="true"></i>收藏 <b id="ch-note-count">…</b></div>
         <div class="ch__desk" aria-hidden="true"></div>
       </div>
     </div>
-    <div class="ch__scroll" aria-hidden="true"><i class="ri-arrow-down-line"></i>向下 · 日报与工作台</div>
+    <div class="ch__scroll" aria-hidden="true"><i class="ri-arrow-down-line"></i>向下</div>
   </section>
 
   <!-- 2 · APP-FRAME（1 屏）：真实《从心日报》整版，装在一个可内部滚动的产品窗口里 -->
   <section class="section" id="paper" aria-labelledby="paper-h">
     <div class="wrap">
-      <div class="section-head"><h2 id="paper-h">今日日报。 <span class="muted">来自你的真实收藏，每条都有出处。</span></h2></div>
+      <div class="section-head"><h2 id="paper-h">从心日报</h2></div>
       <div class="app-frame" id="daily-front" data-visual data-ui>
-        <div class="app-frame__bar"><span class="app-frame__dots"><i></i><i></i><i></i></span><b>从心日报</b><span class="app-frame__bar-sp"></span><span>知乎真实收藏 · 今日头版</span></div>
+        <div class="app-frame__bar"><span class="app-frame__dots"><i></i><i></i><i></i></span><b>从心日报</b><span class="app-frame__bar-sp"></span></div>
         <div class="app-frame__body" id="daily-paper">
-          <div class="d-loading">正在印今天的头版…</div>
+          <div class="d-loading">读取中…</div>
         </div>
       </div>
       <div class="app-frame__foot">
-        <button class="btn btn--primary" type="button" id="daily-enter">翻开工作台</button>
-      </div>
-    </div>
-  </section>
-
-  <!-- 3 · FEATURES（1 屏，features-2x2）：四个真实能力，每卡带一个真实 UI 片段 -->
-  <section class="section" id="how" aria-labelledby="how-h">
-    <div class="wrap">
-      <div class="section-head"><h2 id="how-h">从收藏到日报。 <span class="muted">四步，全部来自真实数据。</span></h2></div>
-      <div class="grid cards-2">
-        <article class="card">
-          <h3>收集真实条目</h3><p>读取你知乎收藏里的标题、作者、收藏时间与原文链接，不编造条目。</p>
-          <div class="panel panel--inset" data-visual data-ui role="img" aria-label="一条收藏的字段结构：标题、作者、收藏时间、原文链接">
-            <div class="frag" aria-hidden="true"><span class="frag-k">标题</span><span class="frag-v">你收藏 / 读过的那一条</span></div>
-            <div class="frag" aria-hidden="true"><span class="frag-k">作者</span><span class="frag-v">知乎回答者</span></div>
-            <div class="frag" aria-hidden="true"><span class="frag-k">收藏时间</span><span class="frag-v">接口给的时间戳</span></div>
-            <div class="frag frag--last" aria-hidden="true"><span class="frag-k">原文链接</span><span class="frag-v frag-link">zhihu.com →</span></div>
-          </div>
-        </article>
-        <article class="card">
-          <h3>按分类排版</h3><p>用知乎给出的分类与收藏时间，把条目排成今日索引和阅读版图。</p>
-          <div class="panel panel--inset" data-visual data-ui role="img" aria-label="阅读版图：分类名与占比横条">
-            <div class="frag frag--bar" aria-hidden="true"><span class="frag-k">分类</span><span class="frag-track"><i style="width:50%"></i></span><span class="frag-pct">占比</span></div>
-            <div class="frag frag--bar" aria-hidden="true"><span class="frag-k">分类</span><span class="frag-track"><i style="width:25%"></i></span><span class="frag-pct">占比</span></div>
-            <div class="frag frag--bar frag--last" aria-hidden="true"><span class="frag-k">分类</span><span class="frag-track"><i style="width:25%"></i></span><span class="frag-pct">占比</span></div>
-          </div>
-        </article>
-        <article class="card">
-          <h3>只在本机的记忆</h3><p>对话句数、阅读足迹与上次情绪，只写进这台浏览器的本地存储；不上传，也不跨设备。</p>
-          <div class="panel panel--inset" data-visual data-ui role="img" aria-label="本机记忆：对话句数、阅读足迹、不上传不跨设备">
-            <div class="frag" aria-hidden="true"><span class="frag-k">对话</span><span class="frag-v">本机累计句数</span></div>
-            <div class="frag" aria-hidden="true"><span class="frag-k">足迹</span><span class="frag-v">本机记录的天数</span></div>
-            <div class="frag frag--last" aria-hidden="true"><span class="frag-k">边界</span><span class="frag-v">不上传 · 不跨设备</span></div>
-          </div>
-        </article>
-        <article class="card">
-          <h3>每条点回原文</h3><p>索引和卡片都带出处链接，当场就能核到知乎原话。</p>
-          <div class="panel panel--inset" data-visual data-ui role="img" aria-label="索引行：序号、标题与出处链接">
-            <div class="frag" aria-hidden="true"><span class="frag-no">01</span><span class="frag-v">收藏条目的标题</span><span class="frag-link">出处 ↗</span></div>
-            <div class="frag" aria-hidden="true"><span class="frag-no">02</span><span class="frag-v">收藏条目的标题</span><span class="frag-link">出处 ↗</span></div>
-            <div class="frag frag--last" aria-hidden="true"><span class="frag-no">03</span><span class="frag-v">收藏条目的标题</span><span class="frag-link">出处 ↗</span></div>
-          </div>
-        </article>
+        <button class="btn btn--primary" type="button" id="daily-enter">工作台</button>
       </div>
     </div>
   </section>
@@ -215,41 +263,52 @@
     <div class="wrap">
       <div class="section-head section-head--row">
         <div>
-          <h2 id="bench-h">工作台。 <span class="muted">把收藏交给它，看它读出什么。</span></h2>
+          <h2 id="bench-h">工作台</h2>
         </div>
-        <!-- 首次上手引导的「重开」入口：看过一遍也能随时再要一次 -->
-        <button class="btn btn--secondary" type="button" id="btn-guide">带我走一遍</button>
       </div>
-      <div class="app-frame app-frame--bench" data-visual data-ui>
-        <div class="app-frame__bar"><span class="app-frame__dots"><i></i><i></i><i></i></span><b>从心 · 工作台</b><span class="app-frame__bar-sp"></span><span>拖一条收藏给桌宠，或点按钮喂它</span></div>
-        <div class="app-frame__body">
+      <!-- 工作台 = 一张有层次的书桌：左侧报纸（读收藏），右侧魔镜（问它）。
+           两件"实物"各只有一个入口 + 一个出口，不再一页到底、不再跳页。 -->
+      <div class="desk" id="desk" data-ui>
+        <div class="desk__grain" aria-hidden="true"></div>
 
-          <!-- 桌宠陪读（官方素材，动画 WebP；三层结构不可合并） -->
-          <div class="hero-pet" id="pet" data-state="idle" aria-label="桌宠刘看山">
-            <div class="bubble" data-pet-bubble><span class="muted">（安静看着你）</span></div>
-            <div class="petfigure"><div class="petanim"><img data-pet-img src="../assets/kanshan/idle.webp" alt="刘看山" /></div></div>
-            <div class="petstate" role="status"><span class="b"></span><span data-pet-state>待机</span></div>
+        <!-- 桌面上的两件实物，用一颗开关切换焦点（唯一入口） -->
+        <div class="desk__switch" id="tabs" role="tablist" aria-label="工作台物件">
+          <button class="desk__switch-btn is-on" role="tab" aria-selected="true" data-tab="flow" type="button">报纸</button>
+          <button class="desk__switch-btn" role="tab" aria-selected="false" data-tab="mirror" type="button">魔镜</button>
+        </div>
+
+        <!-- 报纸台：一叠报纸，点"取报"抽出今日这份 -->
+        <section class="desk__scene newsdesk" id="panel-flow" role="tabpanel" aria-label="读报台">
+          <div class="newsdesk__stage" id="paper-stage">
+            <div class="paper-stack" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="newsdesk__hint" id="paper-hint"></div>
+            <button class="take-btn" type="button" id="btn-feed-workbench"><span>取报</span></button>
           </div>
+          <div class="paper-mount" id="flow-cards" aria-live="polite"></div>
+          <div id="flow-views" hidden></div><div id="flow-list" hidden></div>
+        </section>
 
-          <div class="tray">
-            <div class="trayhead"><h3>材料 · 你的知乎收藏</h3><span class="hint">拖到桌宠身上，或点按钮喂它</span></div>
-            <div class="dropzone" id="dropzone"><b>把资料拖进来</b>拖进来的文本没有知乎出处，卡片出处只来自知乎真实内容</div>
-            <div class="trayactions">
-              <button class="btn btn--primary" type="button" id="btn-views">知乎上大家怎么说</button>
+        <!-- 魔镜台：欧式鎏金雕花镜 + 可反光镜面 + 起雾显字 -->
+        <section class="desk__scene mirror-desk hidden" id="panel-mirror" role="tabpanel" aria-label="魔镜问答">
+          <div class="mirror">
+            <div class="mirror-glass" id="mirror-glass">
+              <div class="mirror-fog" aria-hidden="true"></div>
+              <div class="mirror-ink" id="mirror-ink" aria-live="polite"></div>
             </div>
-            <div class="materials" id="materials"></div>
+            <img class="mirror-ornament" src="../assets/ornate-mirror-frame.png" alt="" />
           </div>
+          <form class="mirror-ask" id="mirror-ask-form">
+            <input id="ask-input" maxlength="100" autocomplete="off" aria-label="问题" />
+            <button class="mirror-ask__btn" id="btn-ask" type="submit">问镜</button>
+          </form>
+        </section>
 
-          <nav class="tabs" id="tabs" aria-label="工作台视图">
-            <button data-tab="flow" class="is-on" type="button">主流程 · 它在陪你干活</button>
-            <button data-tab="mirror" type="button">问它</button>
-          </nav>
-          <section class="wb-panel" id="panel-flow" aria-label="主流程结果">
-            <div id="flow-cards"></div><div id="flow-views"></div><div id="flow-list"></div>
-          </section>
-          <section class="wb-panel hidden" id="panel-mirror" aria-label="问它结果">
-          </section>
-          <div class="strip" id="strip"></div>
+        <!-- 非核心 UI 的 JS 挂载点：保留但不显示，避免脚本报错 -->
+        <div hidden aria-hidden="true">
+          <div id="pet" data-state="idle"><div data-pet-bubble></div><div class="petfigure"><div class="petanim"><img data-pet-img src="../assets/kanshan/idle.webp" alt="" /></div></div><span data-pet-state></span></div>
+          <div id="dropzone"><div id="materials"></div></div>
+          <button id="btn-views" type="button"></button>
+          <div id="strip"></div>
         </div>
       </div>
     </div>
@@ -262,22 +321,21 @@
   <div class="wrap">
     <div class="closing__cta close--type">
       <div class="section-head">
-        <h2 id="close-h">明天见，它还记得你读过什么。</h2>
-        <p>刘看山留在页面角落。你读过的真实收藏会印成一张日报，聊过的句子只留在这台浏览器。</p>
+        <h2 id="close-h">明天见</h2>
       </div>
-      <a class="btn btn--primary btn--xl btn--wide" href="#top">回到陪伴空间</a>
+      <a class="btn btn--primary btn--xl btn--wide" href="#top">回到顶部</a>
     </div>
     <div class="closing__links">
       <div class="grid">
         <div class="span-5 stack-4">
           <a class="nav__logo" href="#top"><span class="mark mark--initial" data-mark="initial" aria-hidden="true">从</span>从心日报</a>
-          <p class="footer__lede">知乎黑客松 S3 · AI × 陪伴与交互。把阅读痕迹沉淀成一份可回看的报纸。</p>
+          <p class="footer__lede">知乎黑客松 S3 · AI × 陪伴与交互</p>
         </div>
-        <div class="span-3 start-7 footer__col"><h3>从心</h3><ul><li><a href="#top">陪伴空间</a></li><li><a href="#paper">今日日报</a></li><li><a href="#how">怎么运作</a></li><li><a href="#workbench">工作台</a></li></ul></div>
+        <div class="span-3 start-7 footer__col"><h3>从心</h3><ul><li><a href="#top">陪伴</a></li><li><a href="#paper">日报</a></li><li><a href="#workbench">工作台</a></li></ul></div>
       </div>
       <div class="footer__legal">
         <span>© 2026 从心 · 知乎黑客松 S3 作品</span>
-        <span>每张卡片都能点回知乎原话 · 刘看山形象来自知乎官方黑客松开放素材，仅本届赛期使用</span>
+        <span>刘看山形象来自知乎官方素材</span>
       </div>
     </div>
   </div>
@@ -300,7 +358,6 @@
   <img class="outro-pet" src="../assets/kanshan/idle.webp" alt="刘看山 · 待机" />
   <div class="outro-title">从<em>心</em></div>
   <div class="outro-track">AI × 陪伴与交互</div>
-  <div class="outro-line">每张卡片都能点回知乎原话</div>
 </div>
 
 <script type="module" src="js/app.js"></script>

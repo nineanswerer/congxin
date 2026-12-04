@@ -1,0 +1,174 @@
+/* ===========================================================================
+   warm-theme.css —— 全站统一「暖金深棕」主题（最后加载，覆盖 kit 抽牌色板）
+
+   为什么存在：
+   kit 抽牌是 candy-on-black（青 + 荧光绿反相），陪伴首屏又走 apple-blue
+   的「治愈蓝天空」，而工作台 / 3D / 加载页是「暖金深棕旧纸」。三套色板
+   在同一页里互相打架——顶栏荧光绿、首屏淡蓝、按钮四种样式，观感廉价。
+   本表把全站收拢到同一套暖金深棕；两种模式都落在这套色系内，只差明暗。
+
+   原则：只改视觉，不碰任何 DOM / 交互 / 文案 / token 语义。
+   =========================================================================== */
+
+/* ---------- 1. 全局产品令牌：深棕金（暗） ---------- */
+:root,
+html[data-theme="dark"] {
+  --p-bg: #17100a;
+  --p-surface: #241809;
+  --p-ink: #f6ead4;
+  --p-muted: #bfa07a;
+  --p-accent: #e8b26a;
+  --p-accent-ink: #2b1c0a;
+  --p-action: #e8b26a;
+  --p-action-ink: #2b1c0a;
+
+  /* 反相令牌也换成暖色，杜绝 light 模式反相成荧光绿 */
+  --p-inv-bg: #f4ead6;
+  --p-inv-surface: #fff8ea;
+  --p-inv-ink: #2b1c0a;
+  --p-inv-muted: #6b4d2b;
+  --p-inv-accent: #a8763f;
+  --p-inv-accent-ink: #fff8ea;
+  --p-inv-action: #a8763f;
+  --p-inv-action-ink: #fff8ea;
+
+  /* kit 的短别名（顶栏 .nav 用 --bg，见 system.css:641） */
+  --bg: var(--p-bg);
+  --surface: var(--p-surface);
+  --ink: var(--p-ink);
+  --muted: var(--p-muted);
+  --accent: var(--p-accent);
+  --action: var(--p-action);
+  --action-ink: var(--p-action-ink);
+}
+
+/* light 模式：不再反相成荧光绿，仍是暖金深棕，仅首屏天空/文字略亮 */
+html[data-theme="light"] {
+  --p-bg: #1a1008;
+  --p-surface: #241809;
+  --p-ink: #f7ecd8;
+  --p-muted: #c2a37a;
+  --p-accent: #e8b26a;
+  --p-accent-ink: #2b1c0a;
+  --p-action: #e8b26a;
+  --p-action-ink: #2b1c0a;
+  --bg: var(--p-bg);
+  --surface: var(--p-surface);
+  --ink: var(--p-ink);
+  --muted: var(--p-muted);
+  --accent: var(--p-accent);
+  --action: var(--p-action);
+  --action-ink: var(--p-action-ink);
+}
+
+/* 首屏陪伴空间语义令牌：蓝治愈 → 暖金深棕 */
+:root {
+  --ch-ink: #f6ead4;
+  --ch-ink-soft: #cbb08a;
+  --ch-accent: #e8b26a;
+  --ch-accent-bright: #f0c483;
+  --ch-glass-bg: rgba(36, 24, 9, 0.62);
+  --ch-glass-border: rgba(232, 178, 106, 0.26);
+  --ch-glass-shadow: 0 12px 40px rgba(0, 0, 0, 0.42);
+  --ch-btn-bg: #e8b26a;
+  --ch-btn-ink: #2b1c0a;
+  --ch-sky-fallback: #2c1d0e;
+}
+html[data-theme="light"] {
+  --ch-ink: #f7ecd8;
+  --ch-ink-soft: #d3ba95;
+  --ch-accent: #e8b26a;
+  --ch-btn-bg: #e8b26a;
+  --ch-btn-ink: #2b1c0a;
+}
+
+/* ---------- 2. 顶栏 / 底栏：深棕玻璃（取代荧光绿） ---------- */
+.nav {
+  background: rgba(20, 13, 6, 0.86) !important;
+  backdrop-filter: saturate(150%) blur(20px);
+  -webkit-backdrop-filter: saturate(150%) blur(20px);
+  border-bottom-color: rgba(232, 178, 106, 0.18) !important;
+}
+/* 非核心控制条（语气 / 模式 / 落版）整条收掉，工作台只留报纸与魔镜 */
+.actionbar { display: none !important; }
+/* 顶栏那串挤在一起的配置提示：收紧、降噪、暖金化 */
+.pill.warn {
+  color: #e0b784 !important;
+  font-size: 11px !important;
+  padding: 7px 10px !important;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pill { background: var(--p-surface) !important; }
+.pill .dot { background: var(--p-accent) !important; }
+
+/* ---------- 3. 首屏天空：淡蓝 → 暖金黄昏 ---------- */
+.ch-sky {
+  filter: sepia(0.5) saturate(1.05) hue-rotate(-14deg) brightness(0.86) !important;
+}
+html[data-theme="dark"] .ch-sky {
+  filter: sepia(0.55) saturate(0.85) hue-rotate(-12deg) brightness(0.46) !important;
+}
+.companion-hero::after {
+  background:
+    linear-gradient(180deg,
+      rgba(58, 36, 14, 0.12) 0%,
+      rgba(30, 19, 9, 0.22) 45%,
+      rgba(23, 16, 10, 0.72) 100%),
+    radial-gradient(64% 52% at 76% 52%, rgba(232, 178, 106, 0.22), transparent 72%) !important;
+}
+html[data-theme="dark"] .companion-hero::after {
+  background:
+    linear-gradient(180deg, rgba(14, 9, 5, 0.42) 0%, rgba(14, 9, 5, 0.18) 40%, rgba(12, 8, 4, 0.86) 100%),
+    radial-gradient(64% 52% at 76% 52%, rgba(232, 178, 106, 0.16), transparent 72%) !important;
+}
+/* 标题不再带白描边（深底上是脏白边） */
+.ch__copy h1 { text-shadow: 0 2px 24px rgba(0, 0, 0, 0.35) !important; }
+/* 桌宠相框 / 光晕：蓝 → 暖金 */
+.ch__pet-frame {
+  background: linear-gradient(160deg, rgba(232, 178, 106, 0.22), rgba(36, 24, 9, 0.55)) !important;
+  border-color: rgba(232, 178, 106, 0.28) !important;
+}
+html[data-theme="dark"] .ch__pet-frame {
+  background: linear-gradient(160deg, rgba(90, 60, 26, 0.5), rgba(20, 13, 6, 0.7)) !important;
+}
+.ch__halo {
+  background: radial-gradient(circle, rgba(232, 178, 106, 0.42) 0%, rgba(168, 118, 63, 0.16) 48%, transparent 72%) !important;
+}
+.ch__desk { background: rgba(90, 55, 20, 0.22) !important; }
+
+/* ---------- 4. 按钮：统一金色系（去掉突兀的蓝描边登录） ---------- */
+.ch__btn--login {
+  color: var(--ch-accent) !important;
+  border-color: var(--ch-accent) !important;
+}
+.ch__btn--login:hover { background: rgba(232, 178, 106, 0.12) !important; }
+.ch__btn--primary { box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34) !important; }
+.ch__eyebrow i, .ch__fact i, .ch__bubble i, .ch__note i { color: var(--ch-accent) !important; }
+.ch__fact b { color: var(--ch-ink) !important; }
+
+/* ---------- 5. 写死的青 / 荧光绿 / 橙：全部暖金化 ---------- */
+#daily-paper .daily-item:hover { background: rgba(232, 178, 106, 0.08) !important; }
+.frag-layer { background: rgba(232, 178, 106, 0.2) !important; border-color: rgba(232, 178, 106, 0.5) !important; }
+.frag-track i { background: var(--p-accent) !important; }
+.petfigure::before { background: radial-gradient(closest-side, rgba(232, 178, 106, 0.2), transparent 72%) !important; }
+.opt.is-on, .choice.is-on { background: rgba(232, 178, 106, 0.1) !important; }
+.theme-toggle-icon { background: linear-gradient(135deg, #f0c483 0 50%, #a8763f 50% 100%) !important; }
+.auth-chip--ok { color: #2b1c0a !important; background: #e8b26a !important; border-color: #e8b26a !important; }
+.auth-block--account { border-color: rgba(232, 178, 106, 0.22) !important; background: rgba(232, 178, 106, 0.035) !important; }
+.account-tab.is-on { border-color: rgba(232, 178, 106, 0.5) !important; }
+.daily-cat-bar i { background: var(--p-accent) !important; }
+
+/* ---------- 6. 引导卡光圈：青 → 金 ---------- */
+@keyframes ob-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(232, 178, 106, 0); }
+  50%      { box-shadow: 0 0 0 6px rgba(232, 178, 106, 0.2); }
+}
+.ob-target { outline-color: var(--p-accent) !important; }
+
+/* ---------- 7. 窄屏：顶栏配置提示让位，避免挤成一团 ---------- */
+@media (max-width: 820px) {
+  #pill-quota { display: none !important; }
+}

@@ -63,7 +63,7 @@ export class PetCompanion {
       <div class="pc__panel" id="pc-panel" hidden>
         <div class="pc__log" id="pc-log" aria-live="polite"></div>
         <form class="pc__form" id="pc-form">
-          <input class="pc__input" id="pc-input" maxlength="100" autocomplete="off" placeholder="问它一件事，比如：工作压力大怎么办" aria-label="和桌宠说话" />
+          <input class="pc__input" id="pc-input" maxlength="100" autocomplete="off" aria-label="和桌宠说话" />
           <button class="pc__send" type="submit" aria-label="发送"><i class="ri-send-plane-2-line" aria-hidden="true"></i></button>
         </form>
         <p class="pc__disclaimer">它会拿你的问题去知乎上找遇到同样问题的人怎么处理，答案和出处都从那里来 —— 那些经验本来是那些答题人的。记忆只在这台浏览器。</p>
