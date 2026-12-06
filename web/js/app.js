@@ -639,14 +639,14 @@ function quoteHtml(text) {
 const ZHIHU_LOGIN_HINT =
   '<div class="zhint">链接与摘要来自知乎原页</div>';
 
-function cardHtml(c) {
+function cardHtml(c, { compactSource = false } = {}) {
   const src = c.source ?? {};
   const hasSource = Boolean(src.question_url || src.answer_url || src.url);
   const link = src.answer_url || src.question_url || src.url;
   const srcLine = hasSource
     ? `<a class="src" href="${escapeHtml(link)}" target="_blank" rel="noopener" title="${escapeHtml(link)}">
          ${escapeHtml(src.kicker ?? '出处')}
-         <span class="link">${escapeHtml(shortHost(link))}</span>
+         ${compactSource ? '' : `<span class="link">${escapeHtml(shortHost(link))}</span>`}
        </a>`
     : `<span class="src" style="color:var(--label-tertiary);background:transparent">
          无出处
@@ -659,7 +659,7 @@ function cardHtml(c) {
       ${quoteHtml(c.summary)}
       ${c.meta ? `<div class="meta">${escapeHtml(c.meta)}</div>` : ''}
       ${srcLine}
-      ${hasSource ? `<div class="srcurl">${escapeHtml(link)}</div>` : ''}
+      ${hasSource && !compactSource ? `<div class="srcurl">${escapeHtml(link)}</div>` : ''}
     </div>`;
 }
 
@@ -828,6 +828,204 @@ function renderViews() {
     </div>
     <div class="cardlist" style="margin-top:12px">${vs}</div>
     ${ZHIHU_LOGIN_HINT}`;
+}
+
+function zhihuSourcePath(value, pattern) {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    const isZhihu = url.origin === 'https://www.zhihu.com' || url.origin === 'https://zhihu.com';
+    return isZhihu && !url.username && !url.password ? pattern.exec(url.pathname) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 只展示同一问题下带有两个不同原回答链接的卡片。 */
+function comparableAnswers(cards) {
+  if (!Array.isArray(cards) || cards.length !== 2) return null;
+  const sources = cards.map((card) => card?.source);
+  const questions = sources.map((source) => zhihuSourcePath(source?.question_url, /^\/question\/(\d+)\/?$/));
+  const answers = sources.map((source) => zhihuSourcePath(source?.answer_url, /^\/question\/(\d+)\/answer\/(\d+)\/?$/));
+  const questionId = questions[0]?.[1];
+  const title = sources[0]?.question_title;
+
+  if (!questionId || questions[1]?.[1] !== questionId || typeof title !== 'string' || !title.trim()) {
+    return null;
+  }
+  if (answers.some((answer) => answer?.[1] !== questionId) || answers[0][2] === answers[1][2]) {
+    return null;
+  }
+
+  return {
+    title: title.trim(),
+    cards: cards.map((card, index) => ({
+      kicker: '知乎回答',
+      title: `回答 ${index + 1}`,
+      summary: [card.content, sources[index].answer_summary].find((value) => typeof value === 'string' && value.trim())
+        ?? '知乎未提供这条回答的摘要。',
+      source: {
+        answer_url: `https://www.zhihu.com/question/${questionId}/answer/${answers[index][2]}`,
+        kicker: '打开原回答',
+      },
+    })),
+  };
+}
+
+const REVIEWED_ANSWER_PAIR = {
+  title: '如果我直接跳过编程的理论学习直接边做一些小项目边学可以学会编程这个技能吗？能够用来工作吗？',
+  cards: [
+    {
+      kicker: '回答要点',
+      title: '先学基础概念',
+      summary: '先弄清顺序、分支、循环，以及变量、函数等基础概念。',
+      source: {
+        answer_url: 'https://www.zhihu.com/question/1892596862533486239/answer/1910970442958766585',
+        kicker: '打开原回答',
+      },
+    },
+    {
+      kicker: '回答要点',
+      title: '先做一个小项目',
+      summary: '可以先选一个小项目，用它维持兴趣，遇到问题时补齐相关理论。',
+      source: {
+        answer_url: 'https://www.zhihu.com/question/1892596862533486239/answer/1893033174180811085',
+        kicker: '打开原回答',
+      },
+    },
+  ],
+};
+
+function answerPairHtml(pair, prompt) {
+  return `
+    <h3 style="font-size:1.125rem;margin-block:.5rem">${escapeHtml(pair.title)}</h3>
+    <p>${escapeHtml(prompt)}</p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr));gap:.75rem">
+      ${pair.cards.map((card) => cardHtml(card, { compactSource: true })).join('')}
+    </div>`;
+}
+
+function initAnswerComparison() {
+  const talkButton = $('#ch-talk');
+  if (!talkButton) return;
+
+  const entry = document.createElement('button');
+  entry.className = 'ch__btn ch__btn--primary';
+  entry.type = 'button';
+  entry.textContent = '看同题两答';
+  entry.setAttribute('aria-haspopup', 'dialog');
+
+  const dialog = document.createElement('dialog');
+  dialog.setAttribute('aria-label', '同题两答');
+  Object.assign(dialog.style, {
+    width: 'min(42rem, calc(100% - 2rem))',
+    maxHeight: 'calc(100dvh - 2rem)',
+    padding: 'clamp(1rem, 4vw, 2rem)',
+    overflow: 'auto',
+    background: 'var(--bg, Canvas)',
+    color: 'var(--ink, CanvasText)',
+    border: '1px solid var(--line-strong, GrayText)',
+    borderRadius: '16px',
+  });
+  dialog.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem">
+      <h2 tabindex="-1" style="font-size:1.5rem;margin:0">同题两答</h2>
+      <button class="btn btn--secondary" type="button" data-close>关闭</button>
+    </div>
+    <details style="margin-block:1rem">
+      <summary style="cursor:pointer;color:var(--accent);font-weight:600">用自己的主题实时找回答</summary>
+      <form style="display:flex;align-items:end;flex-wrap:wrap;gap:.75rem;margin-block:1rem">
+        <label style="display:grid;gap:.35rem;flex:1 1 12rem">
+          主题
+          <input name="topic" type="text" maxlength="64" required
+            style="width:100%;min-height:44px;padding:.5rem .75rem;font:inherit;color:inherit;background:var(--surface, Canvas);border:1px solid var(--line-strong, GrayText);border-radius:8px" />
+        </label>
+        <button class="btn btn--primary" type="submit">找两条回答</button>
+      </form>
+      <div role="status"></div>
+      <div data-results></div>
+    </details>
+    <section data-case aria-label="核对过的真实案例">
+      <p class="t-small" style="margin-block:.5rem;color:var(--muted)">示例 · 12 月 6 日核对</p>
+      ${answerPairHtml(REVIEWED_ANSWER_PAIR, '想想你现在能不能独立写一个小程序，再选今天先试哪种做法。')}
+      <fieldset style="margin-block:1rem 0;padding:0;border:0">
+        <legend style="font-weight:600">今天先试哪一步？</legend>
+        <div style="display:flex;flex-wrap:wrap;gap:.5rem 1.25rem">
+          <label style="display:inline-flex;align-items:center;gap:.4rem;min-height:44px">
+            <input type="radio" name="answer-comparison-choice" value="先补基础" />先补基础
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:.4rem;min-height:44px">
+            <input type="radio" name="answer-comparison-choice" value="先做个小项目" />先做个小项目
+          </label>
+        </div>
+        <div role="status" data-choice-status></div>
+      </fieldset>
+    </section>`;
+
+  const heading = dialog.querySelector('h2');
+  const liveSearch = dialog.querySelector('details');
+  const example = dialog.querySelector('[data-case]');
+  const form = dialog.querySelector('form');
+  const topicInput = form.elements.namedItem('topic');
+  const submitButton = form.querySelector('button');
+  const feedback = liveSearch.querySelector('[role="status"]');
+  const results = dialog.querySelector('[data-results]');
+  const choiceStatus = example.querySelector('[data-choice-status]');
+
+  entry.addEventListener('click', () => {
+    liveSearch.open = false;
+    example.hidden = false;
+    dialog.showModal();
+    heading.focus();
+  });
+  liveSearch.addEventListener('toggle', () => {
+    example.hidden = liveSearch.open;
+    if (liveSearch.open && dialog.open) topicInput.focus();
+  });
+  example.querySelector('fieldset').addEventListener('change', (event) => {
+    choiceStatus.textContent = `你选了「${event.target.value}」。`;
+  });
+  dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => entry.focus({ preventScroll: true }));
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (submitButton.disabled) return;
+    const topic = topicInput.value.trim();
+    if (!topic) {
+      feedback.textContent = '输入一个想比较的主题。';
+      topicInput.focus();
+      return;
+    }
+
+    submitButton.disabled = true;
+    topicInput.readOnly = true;
+    results.replaceChildren();
+    feedback.textContent = '正在知乎找同一问题下的两条回答…';
+    try {
+      const response = await getCards({ topic, count: 2, tone: state.tone?.tone, sameQuestion: true });
+      if (response?.empty) {
+        feedback.innerHTML = emptyBox(response.empty_notice);
+        return;
+      }
+
+      const pair = comparableAnswers(response?.cards);
+      if (!pair) {
+        feedback.innerHTML = emptyBox('这次没有拿到同一问题下两条带原文链接的不同回答。可以换个主题再试。');
+        return;
+      }
+
+      feedback.textContent = '找到同一问题下的两条回答。';
+      results.innerHTML = answerPairHtml(pair, '先确认下面的问题和你想查的主题是否相关；不贴合可以换个说法。');
+    } catch (error) {
+      feedback.innerHTML = noticeBox(showFail(error, '读取知乎回答失败'), 'err');
+    } finally {
+      topicInput.readOnly = false;
+      submitButton.disabled = false;
+    }
+  });
+
+  talkButton.before(entry);
+  document.body.appendChild(dialog);
 }
 
 function renderList() {
@@ -1326,6 +1524,8 @@ async function init() {
 
   // 落版（脚本 4:50—5:00 那一拍）：顶栏按钮 / 键盘 O、End / 演练结束自动出
   initOutro(pet);
+
+  initAnswerComparison();
 
   // 语气只用于后端生成回答的口吻，不再让看山说话。
   try {
