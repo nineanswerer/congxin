@@ -1,7 +1,7 @@
 {
   "version": 2,
-  "updated": "2026-11-24",
-  "purpose": "web/index.html 归队友（5zdz5）所有，但我们的 JS 靠一批 id / class / data 属性取元素。这份文件把「不许动的钩子」冻结下来，scripts/check-contract.ps1 第 14 项会校验：队友改坏一个钩子，提交当场报 FAIL。\n\n⚠️ **2026-11-29（D80）：认知闭环那批旧钩子已从 index.html 里彻底删掉。** `btn-tension` / `btn-terrain` / `mirror-quiz` / `mirror-fracture` / `mirror-situation` / `mirror-terrain` 这六个 id 背后的功能早已不存在（D66 下线），这次连元素本身和对应的 CSS 规则一起清了 —— **谁都不用再留着它们**。我们这边的「问它」面板是**在 `web/js/` 里用 JS 重新搭的**（`#panel-mirror` 这个宿主 id 保留不动，内容由 `app.js` 的 `renderAskPanel()` 整个换掉）。",
+  "updated": "2026-12-06",
+  "purpose": "web/index.html 归队友（5zdz5）所有，但我们的 JS 靠一批 id / class / data 属性取元素。这份文件把「不许动的钩子」冻结下来，scripts/check-contract.ps1 第 14 项会校验：队友改坏一个钩子，提交当场报 FAIL。\n\n⚠️ **2026-11-29（D80）：认知闭环那批旧钩子已从 index.html 里彻底删掉。** `btn-tension` / `btn-terrain` / `mirror-quiz` / `mirror-fracture` / `mirror-situation` / `mirror-terrain` 这六个 id 背后的功能早已不存在（D66 下线），这次连元素本身和对应的 CSS 规则一起清了 —— **谁都不用再留着它们**。我们这边的「问它」面板是**在 `web/js/` 里用 JS 重新搭的**（`#panel-mirror` 这个宿主 id 保留不动，内容由 `app.js` 的 `renderAskPanel()` 整个换掉）。\n\n⚠️ **2026-12-06（D88）：`btn-guide` 也从这份名单里删掉了。** 队友 PR #2 把首屏那颗「带我走一遍」按钮换成了新的引导流程（`web/js/onboarding.js` + `web/css/onboarding.css`，四步：喂收藏 → 翻到「问它」→ 问一件事），元素本身从 `web/index.html` 里删掉了。留着一个不存在的 id 只会让契约自检永远 FAIL。**确认过 `web/js/` 里没有任何代码引用 `btn-guide`**（全目录 grep 零命中），删掉是安全的。",
   "index_html_owner": "5zdz5",
   "contract_owner": "nineanswerer",
   "rules": [
@@ -15,7 +15,6 @@
   ],
   "index_ids": [
     "btn-feed",
-    "btn-guide",
     "btn-outro",
     "btn-views",
     "ch-bubble-text",

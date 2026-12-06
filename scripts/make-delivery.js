@@ -121,6 +121,10 @@ const ASSET_FILES = [
   'assets/kanshan/sleep.webp',
   'assets/kanshan/play.webp',
   'assets/kanshan/NOTICE.md',
+  // 队友 PR #2 的「欧式鎏金雕花镜」装饰图（D88 补）。
+  // ⚠️ 漏了它 = 线上 /assets/ornate-mirror-frame.png 直接 404，
+  //    魔镜台只剩镜面没有边框（alt="" → 静默失败，演示时看不出来，只会觉得「没做完」）。
+  'assets/ornate-mirror-frame.png',
 ];
 
 /**
@@ -356,6 +360,36 @@ export function resolveAccessSecret() {
       `  adviceBudgetMs: 60_000,`,
       `  adviceBudgetMs: 2_000, // 交付版：平台云函数默认 3 秒超时，留 1s 余量（见 D82）`,
       'config.js：「问它」请求级预算压到 2.2 秒'
+    )
+  );
+
+  // (4c) D88：交付版关闭「本站账号」与「运行期改密钥 / 改 OAuth 凭证」
+  //
+  // ⚠️ **为什么必须关**：
+  //   ① 本站账号在云函数上**根本存不住**（文件系统只读 + 多实例之间不共享），
+  //      演示时会出现「刚注册就登录却报密码错误」这种当场翻车；
+  //      而且提报声明写的是「账号登录 = 否」，首页就不该有「登录 / 注册」入口。
+  //   ② 「接入密钥」「配置凭证」这两个接口**没有任何鉴权** —— 公网上任何访客
+  //      都能把服务器内存里的知乎密钥换掉（换掉 = 全站读知乎数据立刻 401）。
+  //      交付版不暴露这个口子。
+  //
+  // 首页对应入口由 `server/src/lib/web-static.js` 在**下发时隐藏**——
+  // 只改服务端响应，队友的 `web/index.html` 一个字不动（与 D86 同一做法）。
+  changes.push(
+    replace(
+      'server/src/config.js',
+      `  allowLocalAccount: true,`,
+      `  allowLocalAccount: false,   // 交付版：提报声明「账号登录 = 否」+ 云函数存不住账号（D88）`,
+      'config.js：本站账号功能关闭'
+    )
+  );
+
+  changes.push(
+    replace(
+      'server/src/config.js',
+      `  allowRuntimeCredentialConfig: true,`,
+      `  allowRuntimeCredentialConfig: false,   // 交付版：不开放无鉴权的「运行期改密钥」接口（D88）`,
+      'config.js：运行期改密钥接口关闭'
     )
   );
 

@@ -12,6 +12,12 @@
  *   - 失败用统一错误信封 + user_hint，错误信息不给英文原始报错、不写「未知错误」。
  *   - 「本站登录」只代表本站身份，绝不因此伪造知乎数据——知乎连接状态仍由
  *     /api/auth/status 如实给出（没凭据就是没凭据）。
+ *
+ * ⚠️ **D88：交付版整块关闭**（`config.allowLocalAccount === false`）。
+ *    理由：① 提报声明「账号登录 = 否」，界面上就不该有「登录 / 注册」入口；
+ *    ② 云函数文件系统只读、多实例不共享 → 账号根本存不住。
+ *    首页入口由服务端下发时隐藏（`server/src/lib/web-static.js`）。
+ *    源码里功能完整保留，本地开发照常可用。
  */
 
 import { Router } from 'express';
@@ -31,15 +37,24 @@ function meta(source) {
   };
 }
 
-/** 降级提示：文件系统只读时如实告知账号只存本次进程。 */
+/** 交付版关闭时统一回这一句——不假装是「用户名不对」。 */
+function accountDisabled() {
+  return new ApiError('VALIDATION_ERROR', '本站账号本期不开放', {
+    userHint: '这个演示版不开账号，注册登录都省了',
+    httpStatus: 403,
+  });
+}
+
+/** 降级提示：只存内存时如实告知账号只存本次进程。 */
 function persistNotice(persisted) {
   return persisted
     ? ''
-    : '当前部署不支持持久保存，账号只在本次服务运行期间有效，重启后需要重新注册。';
+    : '当前部署不持久保存账号，账号只在本次服务运行期间有效，重启服务后需要重新注册。';
 }
 
 accountRouter.post('/api/account/register', (req, res, next) => {
   try {
+    if (!config.allowLocalAccount) throw accountDisabled();
     const { username, password, nickname } = req.body || {};
     let result;
     try {
@@ -77,6 +92,7 @@ accountRouter.post('/api/account/register', (req, res, next) => {
 
 accountRouter.post('/api/account/login', (req, res, next) => {
   try {
+    if (!config.allowLocalAccount) throw accountDisabled();
     const { username, password } = req.body || {};
     let result;
     try {
@@ -112,12 +128,13 @@ accountRouter.post('/api/account/logout', (req, res) => {
 });
 
 accountRouter.get('/api/account/me', (req, res) => {
-  const user = userByToken(readUserCookie(req));
+  const user = config.allowLocalAccount ? userByToken(readUserCookie(req)) : null;
   res.json({
     data: {
       logged_in: Boolean(user),
       user,
       memory_only: isMemoryOnly(),   // 只读降级时前端可提示「重启需重新注册」
+      disabled: !config.allowLocalAccount,   // 交付版整块关闭（D88）
     },
     meta: meta('none'),
   });

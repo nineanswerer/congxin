@@ -69,6 +69,7 @@ import express from 'express';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { config } from '../config.js';
 import { ASSET_GUARD_SCRIPT, markGuardedScripts } from './asset-guard.js';
 import {
   MODULE_IMP_HELPER,
@@ -220,9 +221,43 @@ export function inlineStylesheets(html, webDir) {
 }
 
 /**
- * 组装最终下发的 index.html：外链样式表改非阻塞 → 内联 CSS → 标记 script → 注入守护脚本 → 注入 module 重试 helper。
+ * 交付版要藏起来的界面元素（D88）。
+ *
+ * ## 为什么藏
+ *
+ * 提报声明写的是「**账号登录 = 否**」。队友 PR #2 在首屏加了一枚「登录 / 注册」按钮
+ * （`#btn-login-entry`）、在浮窗里加了一整块本站账号表单，还加了两个
+ * 「运行期改密钥 / 改 OAuth 凭证」的表单。
+ *
+ * 那两个表单对应的接口**没有任何鉴权** —— 公网上任何访客都能把服务器内存里的
+ * 知乎密钥换掉。交付版由 `config.allowRuntimeCredentialConfig === false` 关掉接口，
+ * 这里再把对应入口**从下发的 HTML 里藏起来**，做到「看不见也点不着」。
+ *
+ * ## 为什么是服务端藏，而不是改 index.html
+ *
+ * `web/index.html` 是**队友的地盘**（见协作规范文档里的「目录所有权」）。
+ * D86 已经定过这个做法：**只改服务端响应，队友的源文件一个字不动**。
+ *
+ * ⚠️ 用 `!important`：前端 JS 会把 `configForm.hidden` 改成 false 来展开配置区，
+ *    只靠 CSS 不加 `!important` 会被那条 `hidden` 规则顶回来。
  */
-export function buildIndexHtml(html, webDir) {
+const DELIVERY_HIDE_CSS = `
+/* D88：交付版不开放「运行期改密钥 / 本站账号」，对应入口不展示。 */
+#btn-login-entry, #account-state, #account-forms, #account-logged,
+#auth-config-form, #auth-config-toggle, #auth-secret-form, #auth-login-btn {
+  display: none !important;
+}
+`;
+
+/**
+ * 组装最终下发的 index.html：外链样式表改非阻塞 → 内联 CSS → 标记 script → 注入守护脚本 → 注入 module 重试 helper。
+ *
+ * @param {string} html 原始 HTML
+ * @param {string} webDir web/ 目录绝对路径
+ * @param {{hideRuntimeCredentialUI?: boolean}} [opts]
+ *        hideRuntimeCredentialUI=true → 额外注入一段 CSS，藏掉交付版不开放的入口（D88）
+ */
+export function buildIndexHtml(html, webDir, opts = {}) {
   const { html: deferredHtml, deferred } = deferExternalStylesheets(html);
   const { html: styled, inlined, skipped } = inlineStylesheets(deferredHtml, webDir);
   const guarded = markGuardedScripts(styled);
@@ -232,9 +267,14 @@ export function buildIndexHtml(html, webDir) {
   // ⚠️ module 重试 helper 必须早于**任何** module script：
   //    classic script 是同步阻塞的，`<script type="module">` 是 defer 语义 →
   //    放在 </head> 之前天然满足顺序要求。
-  const withHelper = withGuard.includes('</head>')
+  let withHelper = withGuard.includes('</head>')
     ? withGuard.replace('</head>', `<script>${MODULE_IMP_HELPER}</script>\n</head>`)
     : `<script>${MODULE_IMP_HELPER}</script>\n${withGuard}`;
+  if (opts.hideRuntimeCredentialUI) {
+    withHelper = withHelper.includes('</head>')
+      ? withHelper.replace('</head>', `<style>${DELIVERY_HIDE_CSS}</style>\n</head>`)
+      : `<style>${DELIVERY_HIDE_CSS}</style>\n${withHelper}`;
+  }
   return { html: withHelper, inlined, skipped, deferred };
 }
 
@@ -275,7 +315,10 @@ export function mountWeb(app) {
   const indexHandler = (req, res) => {
     try {
       const raw = readFileSync(join(webDir, 'index.html'), 'utf8');
-      const built = buildIndexHtml(raw, webDir);
+      // ⚠️ D88：交付版不开放「运行期改密钥 / 本站账号」→ 对应入口不下发。
+      const built = buildIndexHtml(raw, webDir, {
+        hideRuntimeCredentialUI: !config.allowLocalAccount || !config.allowRuntimeCredentialConfig,
+      });
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       // 页面本身不缓存：改完刷新就要看到（演示现场会反复改）。
       res.setHeader('Cache-Control', 'no-cache');

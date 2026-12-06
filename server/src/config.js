@@ -106,6 +106,31 @@ export const config = {
   // Cookie 是否加 Secure。生产默认开；本地 http 调试可显式关掉。
   cookieSecure: (process.env.SESSION_COOKIE_SECURE || (process.env.NODE_ENV === 'production' ? 'true' : 'false')) === 'true',
 
+  /**
+   * 本站账号功能是否开放（D88）。
+   *
+   * ⚠️ **交付版写成 false**（由 `scripts/make-delivery.js` 的 patchConfig 改写）：
+   *    - 提报声明「账号登录 = 否」→ 首页就不该出现「登录 / 注册」入口；
+   *    - 云函数文件系统只读、多实例之间不共享 → 账号存不住，
+   *      演示时会出现「刚注册就登录却报密码错误」这类当场翻车。
+   *
+   * 源码默认 true：本地开发（单机单进程）照常可用，队友的功能不丢。
+   * 关闭时：注册 / 登录接口拒绝，首页入口由服务端下发时隐藏（`web-static.js`）。
+   */
+  allowLocalAccount: true,
+
+  /**
+   * 是否允许**运行期**改密钥 / 改 OAuth 凭证（浮窗里的「接入密钥」「配置凭证」）。
+   *
+   * ⚠️ 这两个接口**没有任何鉴权** —— 公网上任何访客都能把服务器内存里的
+   *    知乎 Access Secret / OAuth App Key 换掉：
+   *    换成别的 → 全站读知乎数据立刻 401（等于一个公开的拒服务开关）；
+   *    换成他自己的 → 你的 App Key 被顶掉，而且只写内存不落盘，**没有痕迹可查**。
+   *
+   * 交付版一律关掉（patchConfig 写 false），公网演示期间不暴露这个口子。
+   */
+  allowRuntimeCredentialConfig: true,
+
   // 这三个是内部调参常量，**不开放成环境变量**
   // （官方交付规范不允许运行期读自定义环境变量）。
   cacheTtlMs: 5 * 60 * 1000,

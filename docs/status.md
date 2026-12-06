@@ -529,6 +529,56 @@ Access Secret 已配置（`zhihu-cli auth set` 因其自带校验环节报 `AUTH
     上传由**用户手动做**（AI Works 上传侧 `ApplyUpload` 仍 401），步骤见 `docs/提报清单.md` §二。
   - **「问它」线上仍 504**：按 11-30 拍板 (c) 接受现状（D82 口径，本轮不改）。
 
+### 本轮（12-06 11:4x—12:3x）新增 —— D88：队友 PR #2 评审与修复
+
+> ⚠️ **一个必须先说清的事实**：队友 PR #2（`feat/premium-ui-account-3d`）**已被队友直接 merge 进 main**
+> （merge commit `a9cc65b`），远端 `origin/main` 已经带着它。本地 `main` 当时停在 `97aa7a3`（落后 2 个提交），
+> 本轮已 fast-forward 到 `a9cc65b` 后逐项取证。**PR #2 的真实改动是 1,719 个文件 / +190,288 行**
+> （先前「22 个文件」那个印象是拿 PR #1 的旧基点比的，**作废**）。
+
+- ✅ **PR #2 评审完成，发现 4 个 P0（出不了包 / 提交不过自检）+ 3 个 P1**，逐条取证（详见 `docs/decisions.md` **D88**）：
+  1. **P0 账号系统写盘** → `server/src/lib/local-accounts.js` 的 `fs.writeFileSync` / `fs.mkdirSync` / `fs.renameSync`。
+     用 `make-delivery.js` **自带的那套判据**扫整个合并后的 `server/src`，**全树只有这一个文件命中**；
+     而 `selfCheck()` 扫的是**输出目录**、`server/src` 整个进包 → **必然抛错、出不了包**。
+  2. **P0 界面契约 FAIL** → PR #2 删了 `web/index.html` 里的 `btn-guide`（换成新引导流程，合理），
+     却让自己**新建**的 `contracts/ui-contract.json` 继续登记它 → `check-contract.ps1` **PASS 14 / FAIL 1**。
+  3. **P0 首屏背景图 404（回归）** → PR #2 删了 `web/assets/companion/A_calm_*.png`（1.4 MB），
+     但 `web/css/companion-home.css:32` 的 `.ch-sky` **还在引用它**。
+  4. **P0 魔镜装饰图 404** → `web/index.html:298` 引 `../assets/ornate-mirror-frame.png`（2.9 MB），
+     而 `make-delivery.js` 的 assets 白名单只有刘看山那 6 张 webp，`assets/` 整个目录**不在白名单里**。
+  5. **P1 `build-check.js` FAIL** → `server/src/routes/auth.js:274` 注释里的 `docs/` 路径命中判据（注释也算命中）。
+  6. **P1 两个无鉴权的「改密钥」接口** → PR #2 新增的 `POST /api/auth/secret` 与 `POST /api/auth/oauth-config`
+     **没有任何鉴权** → 公网上任何访客都能把服务器内存里的知乎密钥换掉。
+  7. **P1 声明与界面冲突** → PR #2 在首屏加了可见的「登录 / 注册」入口，而提报声明写的是「**账号登录 = 否**」。
+- ✅ **用户 12-06 12:0x 拍板**：**修阻断项、账号改纯内存、OAuth 本轮不接**（保留队友全部视觉 / 3D / 魔镜成果）；
+  并确认赛事页面的「知乎登录回调地址」**能改成我们自己的域名**（→ OAuth 提交后可以补）。
+- ✅ **已修完（D88）**：`local-accounts.js` 改**纯进程内存**（去掉全部 fs 调用，scrypt + 加盐 + `timingSafeEqual` 保留，
+  `persisted` 恒 `false`、重启/多实例不共享**如实回给前端**）；新增两个交付开关 `allowLocalAccount` /
+  `allowRuntimeCredentialConfig`；账号注册/登录与两个改密钥接口在交付版**一律 403 + 中文提示**；
+  首页的账号入口与凭证配置区由**服务端下发时隐藏**（**只改响应，队友的 `web/index.html` / `web/js/app.js` 一个字没动**，与 D86 同一做法）；
+  `ui-contract.json` 删掉 `btn-guide` 登记；`make-delivery.js` 白名单补装饰图、`patchConfig` 把两个开关写成 `false`；
+  误删的首屏背景图**从 `97aa7a3` 恢复**。
+- ✅ **自检全绿（都实测过）**：`check-contract.ps1` **PASS 15 / FAIL 0**（原 14/1）；
+  `build-check.js` **PASS 11 / FAIL 0**（原 10/1）；打包器写盘判据扫 `server/src/**` **命中 0**（原 3 处）。
+- ✅ **新增四个只读自检脚本**（`.ctx/`，不入库）：
+  `check-docs-refs.mjs`（复现 build-check 的 `docs/` 判据，逐文件定位）、
+  `check-patch-anchors.mjs`（**纯内存**模拟 `make-delivery.js` 的 9 条替换 → 锚点全命中，不产包）、
+  `check-package-coverage.mjs`（解析白名单 → 算包内文件集 → 比对 HTML/CSS/JS 引用 → **无缺失**）、
+  `smoke-delivery-mode.mjs`（按交付版配置**真起一次服务**：首页 200 且 5 项隐藏规则在位，
+  四个危险接口**全部 403**，`/api/account/me` 与 `/api/health` 正常）。
+  📌 **为什么新增**：出包器的 `checkRuntimeRefs()` **只打印缺失、不报错** → 「页面引了但包里没有」这种问题
+  **不会挡住出包**，只会让线上静默 404。上面那两个 404 就是这么来的。
+- ✅ **官方探测器复核**：仓库根跑仍 exit 1，但 `E_DISK_WRITE_FORBIDDEN` / `E_LOCAL_PERSISTENCE` / `E_PORT_CONTRACT_UNSAFE`
+  的 evidence 里 **已无 `server/src`**（只剩开发脚本，它们不进交付包）。
+  ⚠️ **别把仓库级结果当成「PR #2 有 5 个致命错」** —— D87 那份**交付副本**跑同一个命令是 **exit 0**。
+- 📌 **OAuth 的现状**：App ID / App Key 已可取，但赛事页面登记的「知乎登录回调地址」= `https://www.zhihu.com/pin/2002702668267819152`
+  （**知乎帖子页**）→ 按官方协议，授权码会跳回知乎自己的页面，**我们的 `/api/auth/callback` 收不到** → 现在跑不通。
+  用户确认该字段**可改** → 后续改成 `https://pekropd3uupx.aiworks.site/api/auth/callback` 即可打通。
+  📌 官方手册：「网页或纯 HTML 类项目**推荐接入知乎 OAuth，登录人数是人气奖评定依据之一**」→ 提交后补，人气奖用得上。
+- ⚠️ **本轮没做的（如实记）**：**没有重出交付包、没有上传**（D63 / D70：都要用户点名授权）→ **线上仍跑 D82 那一版**（`a42e9960…`）；
+  **没有接 OAuth**；**没有改队友的界面文件**；**3—5 人真人试用记录仍是 0 人**；
+  `web/3d/index.html` **1.9 MB 单文件**进包 → 包体与首屏成本**未复核**。
+
 ## 八、记录纪律
 
 - 每次实质开发后更新本文件的"已完成"与"阻塞项"。

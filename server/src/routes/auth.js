@@ -235,6 +235,14 @@ authRouter.get('/api/auth/status', (req, res) => {
  */
 authRouter.post('/api/auth/oauth-config', (req, res, next) => {
   try {
+    // ⚠️ D88：这个接口没有任何鉴权 —— 公网上任何访客都能改掉服务器内存里的
+    //    OAuth App ID / App Key。交付版整块关闭（见 config.js 的说明）。
+    if (!config.allowRuntimeCredentialConfig) {
+      throw new ApiError('VALIDATION_ERROR', '本期不开放运行期改 OAuth 凭证', {
+        userHint: '这个演示版不开放知乎账号登录，凭证由部署时配置',
+        httpStatus: 403,
+      });
+    }
     const appId = typeof req.body?.app_id === 'string' ? req.body.app_id.trim() : '';
     const appKey = typeof req.body?.app_key === 'string' ? req.body.app_key.trim() : '';
     let redirectUri = typeof req.body?.redirect_uri === 'string' ? req.body.redirect_uri.trim() : '';
@@ -271,14 +279,25 @@ authRouter.post('/api/auth/oauth-config', (req, res, next) => {
 /**
  * POST /api/auth/secret —— 运行期填入 Access Secret（浮窗「接入密钥」）。
  *
- * 硬规矩（见 docs/rules-知乎S3.md）：
+ * 硬规矩（见官方规则文档「知乎S3」）：
  *   - 密钥只走 POST body，**不落盘、不写日志、不进响应**；
  *   - 响应只回 `configured` 布尔，绝不回传明文或掩码；
  *   - 空密钥 → VALIDATION_ERROR；
  *   - 写入进程内存后立即生效（client.js 每次请求读 config.accessSecret）。
+ *
+ * ⚠️ **D88：交付版整个接口关闭**（`config.allowRuntimeCredentialConfig === false`）。
+ *    这个接口**没有任何鉴权** —— 公网上任何访客都能把服务器内存里的知乎密钥换掉
+ *    （换掉 = 全站读知乎数据立刻 401；换成他自己的 = 你的 Access Secret 被顶掉，
+ *    而且只写内存不落盘，**没有痕迹可查**）。交付版不开放这个口子。
  */
 authRouter.post('/api/auth/secret', (req, res, next) => {
   try {
+    if (!config.allowRuntimeCredentialConfig) {
+      throw new ApiError('VALIDATION_ERROR', '本期不开放运行期改密钥', {
+        userHint: '这个演示版的密钥在部署时就已经接好了，不用在这里填',
+        httpStatus: 403,
+      });
+    }
     const raw = req.body?.access_secret;
     const value = typeof raw === 'string' ? raw.trim() : '';
     if (!value) {
